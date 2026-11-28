@@ -91,6 +91,17 @@ def srtio_tagged_roundtrip_with_meta():
     srt_io.write_srt_tagged(subs, str(p), meta)
     eq(srt_io.parse_srt(str(p)), subs, "저장 후 다시 읽은 자막")
     eq(srt_io.read_srt_meta(str(p)), meta, "메타")
+    srt_io.write_srt_tagged(subs, str(p), meta, sidecar=True)
+    expect("SRT_META" not in p.read_text(encoding="utf-8"), "SRT 안에는 메타 없음 (다른 프로그램에서 마지막 자막에 붙지 않게)")
+    mp = srt_io.meta_path(str(p))
+    import ctypes
+    expect(ctypes.windll.kernel32.GetFileAttributesW(str(mp)) & 0x2, "메타 파일은 숨김")
+    eq(srt_io.read_srt_meta(str(p)), meta, "숨김 파일에서 메타")
+    meta2 = dict(meta, lanes=3)
+    srt_io.write_srt_tagged(subs, str(p), meta2, sidecar=True)
+    eq(srt_io.read_srt_meta(str(p)), meta2, "숨김 파일도 덮어쓰기")
+    srt_io.write_srt_tagged(subs, str(p), None, sidecar=True)
+    expect(not mp.exists(), "메타가 없으면 숨김 파일도 지움")
 
 
 def srtio_plain_write_has_no_tags_or_meta():

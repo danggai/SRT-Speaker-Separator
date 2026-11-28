@@ -106,7 +106,34 @@ def write_srt(subtitles, filepath):
         f.write("\n".join(lines))
 
 
-def write_srt_tagged(subtitles, filepath, meta: dict = None):
+def meta_path(filepath):
+    """메타를 따로 담는 숨김 파일 (SRT 안에 넣으면 프리미어 등에서 마지막 자막에 붙어 보임)."""
+    import pathlib
+    p = pathlib.Path(filepath)
+    return p.with_name(f".{p.name}.meta")
+
+
+def _set_hidden(path, hidden):
+    import os
+    if os.name == "nt":
+        import ctypes
+        ctypes.windll.kernel32.SetFileAttributesW(str(path), 0x2 if hidden else 0x80)
+
+
+def write_meta_file(filepath, meta):
+    """숨김 메타 파일 쓰기 (meta가 비면 지움)."""
+    mp = meta_path(filepath)
+    if not meta:
+        mp.unlink(missing_ok=True)
+        return
+    if mp.exists():
+        _set_hidden(mp, False)   # 숨김 파일은 덮어쓰기가 막힘
+    mp.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    _set_hidden(mp, True)
+
+
+def write_srt_tagged(subtitles, filepath, meta: dict = None, sidecar=False):
+    """sidecar=True면 메타를 SRT 끝이 아니라 숨김 파일에."""
     lines = []
     for i, sub in enumerate(subtitles, start=1):
         lines.append(str(i))
@@ -120,16 +147,24 @@ def write_srt_tagged(subtitles, filepath, meta: dict = None):
             tagged = text
         lines.append(tagged)
         lines.append("")
-    if meta:
+    if meta and not sidecar:
         lines.append(f"; SRT_META {json.dumps(meta, ensure_ascii=False)}")
     with open(filepath, "w", encoding="utf-8") as f:
         f.write("\n".join(lines))
+    if sidecar:
+        write_meta_file(filepath, meta)
 
 
 _META_RE = re.compile(r"^;\s*SRT_META\s+(\{.*\})\s*$")
 
 def read_srt_meta(filepath) -> dict:
-    """SRT 파일 끝의 ; SRT_META {...} 줄을 읽어 dict 반환. 없으면 {}."""
+    """숨김 메타 파일, 없으면 SRT 끝의 ; SRT_META {...} 줄(옛 형식)을 읽어 dict 반환. 없으면 {}."""
+    try:
+        meta = json.loads(meta_path(filepath).read_text(encoding="utf-8"))
+        if isinstance(meta, dict):
+            return meta
+    except Exception:
+        pass
     try:
         with open(filepath, "r", encoding="utf-8-sig") as f:
             for line in reversed(f.readlines()):

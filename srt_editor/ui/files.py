@@ -338,7 +338,7 @@ class FileMixin:
             if srt_io.g_display_pattern != DEFAULT_DISPLAY_PATTERN:
                 meta["display_pattern"] = srt_io.g_display_pattern
             self._add_lane_meta(meta)
-            write_srt_tagged(self.subtitles, path, meta or None)
+            write_srt_tagged(self.subtitles, path, meta or None, sidecar=True)
             self._clear_backup()   # 저장했으니 백업은 필요 없음 (경로가 바뀌기 전 이름으로 지움)
             self._unsaved = False
             self.save_path = path
