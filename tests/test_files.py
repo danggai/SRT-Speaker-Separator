@@ -139,6 +139,7 @@ def recent_files_keep_five_newest_and_skip_missing(app):
     eq(recent, [str(p) for p in reversed(paths[-5:])], "최근 5개, 최신순")
     paths[-1].unlink()
     eq(app._recent_files(), [str(p) for p in reversed(paths[-5:-1])], "없어진 파일은 목록에서 빠짐")
+    eq(cfg()["recent_files"], [str(p) for p in reversed(paths[-5:-1])], "설정에서도 지워짐")
 
 
 @test

@@ -145,8 +145,14 @@ class FileMixin:
             self._select_row(sel, seek=False)
 
     def _recent_files(self):
-        """존재하는 최근 파일 목록."""
-        return [p for p in _load_config().get("recent_files", []) if os.path.isfile(p)]
+        """존재하는 최근 파일 목록 (사라진 파일은 설정에서도 지움)."""
+        cfg = _load_config()
+        old = cfg.get("recent_files", [])
+        alive = [p for p in old if os.path.isfile(p)]
+        if alive != old:
+            cfg["recent_files"] = alive
+            _save_config(cfg)
+        return alive
 
     def _open_paths(self, paths):
         """열기·드래그 앤 드롭 공용: SRT는 바로, 미디어만이면 동명 SRT 또는 자동 생성."""
