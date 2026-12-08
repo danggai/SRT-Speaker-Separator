@@ -61,6 +61,11 @@ def short_segment_splits_at_pause_or_sentence_end_but_keeps_tiny_pieces():
     eq([l["text"] for l in T.build_lines([seg3], 20)], ["예?", "울지마!"], "짧아도 문장 끝(?!)이면 나눔 — 말 주고받는 곳")
     eq([l.get("gaps") for l in T.build_lines([seg2], 20)], [[0.4, 0.95, 1.15], [], []],
        "줄마다 단어 사이 틈 시각 (S로 나눌 때 씀)")
+    w4 = ["순위에", "없습니다", "아니", "왔다", "갔다", "해요"]
+    seg4 = {"start": 0.0, "end": 3.0, "text": " ".join(w4),
+            "words": [{"word": w, "start": i * 0.5, "end": i * 0.5 + 0.4} for i, w in enumerate(w4)]}
+    eq([l["text"] for l in T.build_lines([seg4], 20)], ["순위에 없습니다", "아니 왔다 갔다 해요"],
+       "부호 없어도 두 글자 이상 종결어미에서 나눔, '아니'·한 글자 '다'는 안 나눔")
 
 
 def hallucinations_and_repeats_are_removed():

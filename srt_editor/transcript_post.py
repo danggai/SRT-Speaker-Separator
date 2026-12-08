@@ -57,6 +57,16 @@ def clause_break_score(word):
     return 1 if any(core.endswith(e) for e in _KOR_SENTENCE_ENDERS) else 0
 
 
+_LONG_ENDERS = tuple(sorted((e for e in _KOR_SENTENCE_ENDERS if len(e) >= 2), key=len, reverse=True))
+_NOT_ENDS = {"아니", "그러니까", "니까", "아니라", "그러니"}
+
+
+def sentence_end_word(word):
+    """두 글자 이상 종결어미로 끝나는 어절인가 (한 글자 '다·죠·까'는 실측 오탐이 많아 뺌)."""
+    core = word.strip().rstrip("\"'”’」』)].,!?…~;")
+    return len(core) >= 2 and core not in _NOT_ENDS and core.endswith(_LONG_ENDERS)
+
+
 def dangling_word(word):
     """다음 어절과 붙어야 하는 정도: 2=꾸미는 말(무슨·무서운·우리의), 1=조사(~을·를·가·에·는), 0=아님."""
     w = word.rstrip("\"'”’)],")
@@ -183,7 +193,7 @@ def split_segment(seg, max_chars):
 
 
 def split_at_pauses(seg, pause=None, min_chars=None):
-    """단어 사이 쉼이 길거나 문장부호로 끝나는 곳에서 segment를 먼저 나눈다 (글자 수가 적어도)."""
+    """단어 사이 쉼이 길거나 문장부호·종결어미로 끝나는 곳에서 segment를 먼저 나눈다 (글자 수가 적어도)."""
     pause = PAUSE_SPLIT if pause is None else pause
     min_chars = MIN_PIECE_CHARS if min_chars is None else min_chars
     words = seg.get("words") or []
@@ -197,7 +207,8 @@ def split_at_pauses(seg, pause=None, min_chars=None):
             break
         chars = sum(len((x.get("word") or "").strip()) for x in cur)
         gap = (nxt["start"] - w["end"]) if "start" in nxt and "end" in w else 0.0
-        ends = (w.get("word") or "").rstrip("\"'”’)]").endswith(("?", "!", ".", "…", "~"))
+        raw = w.get("word") or ""
+        ends = raw.rstrip("\"'”’)]").endswith(("?", "!", ".", "…", "~")) or sentence_end_word(raw)
         if ends or (chars >= min_chars and gap >= pause):   # "어?"처럼 짧아도 문장 끝이면 나눔 (말 주고받는 곳)
             pieces.append(cur)
             cur = []
