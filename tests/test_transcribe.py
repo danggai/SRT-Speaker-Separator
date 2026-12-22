@@ -137,6 +137,38 @@ def hallucinations_and_repeats_are_removed():
        "사전 단어만 쉼표로 늘어놓은 줄(힌트가 새어 나온 것)만 뺌")
 
 
+def made_up_credit_line_is_removed_but_real_words_stay():
+    T = _tp()
+    ws = "여러분 안녕 자막 제공 및 영상 제공 및 광고를 포함하고 있습니다. 가자".split()
+    seg = {"start": 0.0, "end": 6.0, "text": " ".join(ws),
+           "words": [{"word": w, "start": i * 0.5, "end": i * 0.5 + 0.45} for i, w in enumerate(ws)]}
+    eq(" ".join(l["text"] for l in T.build_lines([seg], 20)), "여러분 안녕 가자", "지어낸 안내 문구만 뺌")
+    eq(T.build_lines([{"start": 0.0, "end": 3.0, "text": " ".join(ws[2:11])}], 20), [], "그것뿐이면 줄도 없음")
+    ad = "이 영상은 유료 광고를 포함하고 있습니다"
+    eq(" ".join(l["text"] for l in T.build_lines([{"start": 0.0, "end": 3.0, "text": ad}], 30)), ad, "진짜 광고 안내는 남김")
+
+
+def missed_speech_gaps_are_found_heard_again_and_inserted():
+    from types import SimpleNamespace as NS
+    from srt_editor import speech, correction_audio
+
+    def w(t, a=None, b=None):
+        return {"word": t} if a is None else {"word": t, "start": a, "end": b}
+    segs = [{"start": 1.0, "end": 9.0, "text": "가 나", "words": [w("가", 1.0, 2.0), w("나", 8.0, 9.0)]},
+            {"start": 10.0, "end": 16.0, "text": "다 7 라", "words": [w("다", 10.0, 11.0), w("7"), w("라", 15.0, 16.0)]}]
+    eq(speech.find_gaps(segs, 20.0), [(2.0, 8.0), (16.0, 20.0)], "2.5초 넘게 빈 곳만, 시간 모르는 단어가 끼면 뺌")
+    model = NS(transcribe=lambda audio, **k: ([NS(text=" 진짜 말", start=0.5, end=1.5, avg_logprob=-0.4),
+                                               NS(text="다음 영상에서", start=2.0, end=3.0, avg_logprob=-1.1)], None))
+    new = correction_audio.hear_spans([0.0] * 16000 * 20, [(3.0, 7.0)], language="ko", model=model)
+    eq(new, [{"start": 3.5, "end": 4.5, "text": "진짜 말"}], "확신이 낮은 말은 버림")
+    said = [{"words": [{"word": t, "start": float(i), "end": i + 0.5} for i, t in enumerate("자 힌트 하나 드리겠습니다".split())]}]
+    heard = [{"start": 6.0, "end": 7.0, "text": "자, 힌트 하나 드리겠습니다."}, {"start": 7.0, "end": 8.0, "text": "정답 오리건 트레일"}]
+    eq([s["text"] for s in speech.drop_heard_already(said, heard)], ["정답 오리건 트레일"], "옆에 이미 있는 말은 뺌")
+    out = speech.insert_segments(segs, new + [{"start": 17.0, "end": 18.0, "text": "끝"}])
+    eq([s["text"] for s in out], ["가", "진짜 말", "나", "다 7 라", "끝"], "빈자리에 시간 순서로 끼움")
+    eq((out[0]["end"], out[2]["start"]), (2.0, 8.0))
+
+
 def timing_fix_removes_overlap_and_stretches_tiny_lines():
     T = _tp()
     lines = T.fix_timing([{"start": 0.0, "end": 2.5, "text": "a"}, {"start": 2.0, "end": 2.05, "text": "b"},
@@ -395,7 +427,9 @@ def whisper_repeat_loops_are_found_and_retried():
 @test
 def line_building():
     steps(lines_break_where_breath_is_and_stay_joined_when_voice_continues,
-          breath_is_measured_from_long_last_syllable_and_silence, split_uses_word_times_and_interpolates_missing_ones, char_split_leaves_no_short_tail_and_balances_lines, short_segment_splits_at_pause_or_sentence_end_but_keeps_tiny_pieces, hallucinations_and_repeats_are_removed, timing_fix_removes_overlap_and_stretches_tiny_lines, short_gaps_between_lines_are_filled, period_option_adds_or_strips_whisper_period, whisper_repeat_loops_are_found_and_retried, learned_fixes_need_two_same_fixes_and_skip_kept_words, numbers_and_acronyms_read_aloud_for_alignment)
+          breath_is_measured_from_long_last_syllable_and_silence,
+          made_up_credit_line_is_removed_but_real_words_stay,
+          missed_speech_gaps_are_found_heard_again_and_inserted, split_uses_word_times_and_interpolates_missing_ones, char_split_leaves_no_short_tail_and_balances_lines, short_segment_splits_at_pause_or_sentence_end_but_keeps_tiny_pieces, hallucinations_and_repeats_are_removed, timing_fix_removes_overlap_and_stretches_tiny_lines, short_gaps_between_lines_are_filled, period_option_adds_or_strips_whisper_period, whisper_repeat_loops_are_found_and_retried, learned_fixes_need_two_same_fixes_and_skip_kept_words, numbers_and_acronyms_read_aloud_for_alignment)
 
 
 @test

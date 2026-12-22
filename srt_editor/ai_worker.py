@@ -309,6 +309,30 @@ def _retry_loops(model, audio, segments, batch_size, lang):
     return out
 
 
+def _fill_missed(segments, audio, job, device, lang):
+    """받아 적은 말이 없는데 말소리가 나는 구간을 다시 들어 채움. 실패하면 원래 결과 그대로."""
+    import speech
+    try:
+        import correction_audio
+        spans = correction_audio.voice_spans(audio, speech.find_gaps(segments, len(audio) / SR))
+        if not spans:
+            return segments
+        status("빠진 말 다시 듣는 중...", "align", 99)
+        new = correction_audio.hear_spans(
+            audio, spans, mode=job.get("mode", speech._DEFAULT_ASR_MODE), device=device, language=lang,
+            hotwords=(job.get("asr_hint") or {}).get("hotwords"),
+            on_progress=lambda n, total: status(f"빠진 말 다시 듣는 중…  {n} / {total}", "align", 99))
+        loops = {k for i, j in speech.find_loops(new) for k in range(i, j + 1)}
+        new = speech.drop_heard_already(segments, [s for k, s in enumerate(new) if k not in loops])
+        _free(device)
+        if not new:
+            return segments
+        return speech.insert_segments(segments, _align_mms(new, audio, device) or new)
+    except Exception:
+        traceback.print_exc()
+        return segments
+
+
 def job_transcribe(job):
     import model_download
     import speech
@@ -336,6 +360,7 @@ def job_transcribe(job):
     segs = _align_mms(result["segments"], audio, device, _stage_progress("타임스탬프 정렬 중", "align", 64, 99))
     if segs is not None:
         _free(device)
+        segs = _fill_missed(segs, audio, job, device, result.get("language") or lang)
         return {"segments": segs, "language": result.get("language")}
     arepo = model_download.align_repo(result["language"])
     if arepo:
@@ -345,7 +370,8 @@ def job_transcribe(job):
                             progress_callback=_stage_progress("타임스탬프 정렬 중", "align", 64, 99))
     del model_a
     _free(device)
-    return {"segments": result["segments"], "language": result.get("language")}
+    segs = _fill_missed(result["segments"], audio, job, device, result.get("language") or lang)
+    return {"segments": segs, "language": result.get("language")}
 
 
 def job_verify(job):

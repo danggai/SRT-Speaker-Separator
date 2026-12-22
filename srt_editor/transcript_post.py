@@ -47,6 +47,32 @@ def is_hallucination(text):
     return bool(n) and any(n == h or (h in n and len(n) <= len(h) + 4) for h in HALLUCINATIONS)
 
 
+_CREDIT = "자막제공및영상제공및광고를포함하고있습니다"   # Whisper가 통째로 지어내는 안내 문구
+
+
+def strip_credit(seg):
+    """지어낸 안내 문구만 빼고 돌려줌 (같은 조각의 진짜 말은 남김). 없으면 그대로."""
+    if _CREDIT not in _norm(seg.get("text") or ""):
+        return seg
+    words = list(seg.get("words") or [{"word": w} for w in seg["text"].split()])
+    for i in range(len(words)):
+        joined = ""
+        for j in range(i, len(words)):
+            joined += _norm(words[j].get("word") or "")
+            if joined == _CREDIT:
+                left = words[:i] + words[j + 1:]
+                timed = [w for w in left if "start" in w and "end" in w]
+                out = dict(seg, text=" ".join((w.get("word") or "").strip() for w in left))
+                if seg.get("words"):
+                    out["words"] = left
+                if timed:
+                    out.update(start=timed[0]["start"], end=timed[-1]["end"])
+                return strip_credit(out)
+            if not _CREDIT.startswith(joined):
+                break
+    return seg
+
+
 def clause_break_score(word):
     """어절이 문장·절 경계로 알맞은가: 2=문장부호, 1=종결어미, 0=아님."""
     if not word:
@@ -362,7 +388,7 @@ def build_lines(segments, max_chars=DEFAULT_MAX_CHARS, add_period=False, prompt_
     """whisperx segments → 자막 줄 목록 [{start, end, text, speaker}]. prompt_words: Whisper에 넘긴 사전 단어."""
     words = set(prompt_words or ())
     lines = []
-    for seg in segments:
+    for seg in map(strip_credit, segments):
         if is_hallucination(seg.get("text") or "") or is_prompt_leak(seg.get("text") or "", words):
             continue
         breath = any("breath" in w for w in seg.get("words") or [])

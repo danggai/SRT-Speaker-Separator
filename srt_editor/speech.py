@@ -139,6 +139,66 @@ def add_breath(segments, audio, sr=16000):
     return segments
 
 
+GAP_MIN = 2.5   # 단어 사이가 이만큼 비면 빠진 말이 있는지 다시 들어 봄 (초)
+
+
+def find_gaps(segments, total, min_gap=GAP_MIN):
+    """받아 적은 말이 없는 구간 [(시작, 끝)]. 시간을 모르는 단어가 낀 곳은 뺀다."""
+    out, last, unsure = [], 0.0, False
+    for w in (w for s in segments for w in (s.get("words") or [s])):
+        if "start" not in w or "end" not in w:
+            unsure = True
+            continue
+        if w["start"] - last >= min_gap and not unsure:
+            out.append((last, w["start"]))
+        last, unsure = max(last, w["end"]), False
+    if total - last >= min_gap and not unsure:
+        out.append((last, total))
+    return out
+
+
+def drop_heard_already(segments, new):
+    """새 조각 중 바로 옆(앞뒤 8단어)에 이미 받아 적은 말과 거의 같은 것을 뺀다 (시간만 밀린 경우)."""
+    import difflib
+    words = [w for s in segments for w in s.get("words") or [] if "start" in w]
+
+    def norm(t):
+        return re.sub(r"[\W_]+", "", t)
+    out = []
+    for n in new:
+        t = norm(n["text"])
+        near = ([w["word"] for w in words if w["start"] < n["start"]][-8:],
+                [w["word"] for w in words if w["start"] >= n["start"]][:8])
+        same = any(sum(b.size for b in difflib.SequenceMatcher(None, t, norm("".join(side)), autojunk=False)
+                       .get_matching_blocks() if b.size > 1) >= 0.7 * len(t) for side in near)
+        if len(t) < 5 or not same:
+            out.append(n)
+    return out
+
+
+def insert_segments(segments, new):
+    """새 조각을 시간 자리에 끼움 (자리가 조각 가운데면 단어 사이에서 둘로 나눔)."""
+    out = [dict(s) for s in segments]
+    for n in new:
+        mid = (n["start"] + n["end"]) / 2
+        for i, s in enumerate(out):
+            ws = s.get("words") or []
+            k = next((k for k, w in enumerate(ws) if w.get("start", -1) > mid), None)
+            if s["start"] < mid < s["end"] and k:
+                parts = []
+                for p in (ws[:k], ws[k:]):
+                    timed = [w for w in p if "start" in w and "end" in w]
+                    parts.append(dict(s, words=p, text=" ".join((w.get("word") or "").strip() for w in p),
+                                      start=timed[0]["start"] if timed else s["start"],
+                                      end=timed[-1]["end"] if timed else s["end"]))
+                out[i:i + 1] = [parts[0], n, parts[1]]
+                break
+        else:
+            out.append(n)
+            out.sort(key=lambda s: s["start"])
+    return out
+
+
 LOOP_MIN = 4        # 같은 문장이 이만큼 이어지면 Whisper 반복 오류로 봄
 LOOP_RETRY_CHUNK = 8   # 반복 구간을 다시 인식할 때 조각 길이 (초, 기본 30초보다 짧아야 반복에 덜 빠짐)
 

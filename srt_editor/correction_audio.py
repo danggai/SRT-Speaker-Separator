@@ -26,8 +26,8 @@ def judge(heard, wrong, right):
     return None
 
 
-def _load(media_path, mode, device):
-    from faster_whisper import WhisperModel, decode_audio
+def _load_model(mode, device):
+    from faster_whisper import WhisperModel
 
     if device == "auto":
         try:
@@ -38,6 +38,12 @@ def _load(media_path, mode, device):
     model_name, beam = _ASR_MODES.get(mode, _ASR_MODES[_DEFAULT_ASR_MODE])[:2]
     model = WhisperModel(model_name, device=device,
                          compute_type="float16" if device == "cuda" else "int8")
+    return model, beam
+
+
+def _load(media_path, mode, device):
+    from faster_whisper import decode_audio
+    model, beam = _load_model(mode, device)
     try:   # faster_whisper의 decode_audio는 새 PyAV와 안 맞아 자동 자막과 같은 ffmpeg 읽기를 씀
         import whisperx
         audio = whisperx.load_audio(media_path)
@@ -62,6 +68,41 @@ def transcribe_spans(media_path, spans, mode=_DEFAULT_ASR_MODE, device="auto", l
                                        vad_filter=False, condition_on_previous_text=False, without_timestamps=True)
             text = " ".join(s.text.strip() for s in segs).strip()
         out.append(text)
+        if on_progress:
+            on_progress(n + 1, len(spans))
+    return out
+
+
+MIN_VOICE = 1.0        # 말소리가 이보다 짧은 빈 구간은 건너뜀 (초)
+MIN_CONFIDENCE = -0.8  # 평균 로그 확률이 이보다 낮으면 지어낸 말로 봄 (실측: 진짜 -0.3~-0.65, 지어낸 말 -1.1)
+
+
+def voice_spans(audio, gaps):
+    """빈 구간에서 실제로 말소리가 나는 부분만 [(시작초, 끝초)]."""
+    from faster_whisper.vad import VadOptions, get_speech_timestamps
+    out = []
+    for a, b in gaps:
+        found = get_speech_timestamps(audio[int(a * _SR):int(b * _SR)], VadOptions(min_silence_duration_ms=1500))
+        if sum(v["end"] - v["start"] for v in found) >= MIN_VOICE * _SR:
+            out += [(a + v["start"] / _SR, a + v["end"] / _SR) for v in found]
+    return out
+
+
+def hear_spans(audio, spans, mode=_DEFAULT_ASR_MODE, device="auto", language=None, hotwords=None, on_progress=None,
+               model=None):
+    """구간만 다시 인식 → segments [{start, end, text}]. 확신이 낮은 말은 버림."""
+    beam = 5
+    if model is None:
+        model, beam = _load_model(mode, device)
+    out = []
+    for n, (a, b) in enumerate(spans):
+        segs, _ = model.transcribe(audio[int(a * _SR):int(b * _SR)], language=language, beam_size=max(beam, 5),
+                                   hotwords=hotwords, vad_filter=False, condition_on_previous_text=False,
+                                   temperature=0.0)   # 애매하면 버리므로 다시 시도하지 않음
+        for s in segs:
+            text, start, end = s.text.strip(), a + s.start, min(b, a + s.end)
+            if text and s.avg_logprob >= MIN_CONFIDENCE and end > start:
+                out.append({"start": start, "end": end, "text": text})
         if on_progress:
             on_progress(n + 1, len(spans))
     return out
