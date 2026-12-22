@@ -252,7 +252,11 @@ class SettingsMixin:
         win.minsize(700, 480)
         win.transient(self)
 
+        self._commit_chars_entry = None
+
         def _on_settings_close():
+            if self._commit_chars_entry:   # Enter 없이 닫아도 입력한 글자 수 저장
+                self._commit_chars_entry()
             self._save_diarize_settings()
             win.destroy()
         win.protocol("WM_DELETE_WINDOW", _on_settings_close)
@@ -605,6 +609,7 @@ class SettingsMixin:
             v = max(_CHARS_MIN, min(_CHARS_MAX, v))
             self._transcribe_max_chars_var.set(v)
             _chars_slider.set(v, fire=False)
+        self._commit_chars_entry = _chars_entry_commit
         _chars_entry.bind("<Return>", _chars_entry_commit)
         _chars_entry.bind("<FocusOut>", _chars_entry_commit)
 

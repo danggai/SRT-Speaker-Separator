@@ -137,6 +137,33 @@ def settings_window_is_reused_not_duplicated(app):
     eq(len([w for w in toplevels() if w.winfo_viewable()]), 1, "설정창은 하나만")
 
 
+def max_chars_typed_in_settings_is_saved_on_close(app):
+    import tkinter as tk
+    from srt_editor.config import _load_config
+    app._transcribe_max_chars_var = tk.IntVar(value=22)
+    found = []
+
+    def walk(w):
+        for c in w.winfo_children():
+            if isinstance(c, tk.Entry) and c.get() == "22":
+                found.append(c)
+            walk(c)
+    for tab in range(4):
+        app._open_settings(tab)
+        win = app._settings_win
+        pump(0.3)
+        walk(win)
+        if found:
+            break
+        win.destroy()
+        pump(0.1)
+    expect(found, "글자 수 칸이 있어야 해요")
+    found[0].delete(0, "end")
+    found[0].insert(0, "17")
+    win.tk.call(win.protocol("WM_DELETE_WINDOW"))
+    eq((app._transcribe_max_chars, _load_config().get("transcribe_max_chars")), (17, 17), "Enter 없이 닫아도 저장")
+
+
 def shortcuts_window_opens_via_f1_and_escape_closes(app):
     load_sample(app)
     n = len(app.subtitles)
@@ -237,7 +264,7 @@ def startup_states(app):
 
 @test
 def settings_and_shortcuts_windows(app):
-    steps(settings_window_opens_all_tabs_and_closes, settings_window_is_reused_not_duplicated, shortcuts_window_opens_via_f1_and_escape_closes)
+    steps(settings_window_opens_all_tabs_and_closes, settings_window_is_reused_not_duplicated, max_chars_typed_in_settings_is_saved_on_close, shortcuts_window_opens_via_f1_and_escape_closes)
 
 
 @test
