@@ -11,7 +11,7 @@ DANGLING_PENALTY = 30   # 조사로 줄이 끝나는 걸 피하는 정도, 꾸�
 # 뒤에 오는 말과 이어져야 하는 어절 (여기서 줄을 끊으면 어색함)
 _DANGLING_WORDS = {
     "무슨", "어떤", "어느", "이런", "그런", "저런", "몇", "모든", "그", "이", "저", "새", "각", "한", "두", "세", "네",
-    "우리", "내", "제", "막", "좀", "또", "엄청", "너무", "되게", "진짜", "완전", "그냥", "지금", "약간", "아주", "더", "잘", "안", "못",
+    "우리", "내", "제", "막", "좀", "또", "엄청", "너무", "되게", "진짜", "완전", "그냥", "지금", "약간", "아주", "더", "잘", "안", "못", "다",
 }
 PAUSE_SPLIT = 0.25   # 단어 사이 쉼이 이 이상이면 글자 수와 상관없이 줄을 나눔 (초)
 FILL_GAP = 1.0      # 줄 사이 빈틈이 이보다 짧으면 앞 줄을 늘려 메움 (초)
@@ -72,7 +72,7 @@ def dangling_word(word):
     w = word.rstrip("\"'”’)],")
     if w.endswith(("다가", "면은", "서는", "고는")):   # 이어 주는 말이라 끊기 좋음
         return 0
-    if w in _DANGLING_WORDS or (len(w) > 1 and w[-1] in "의운한된던할될"):
+    if w in _DANGLING_WORDS or (len(w) > 1 and w[-1] in "의운한된던할될") or w.endswith("라는"):
         return 2
     return 1 if len(w) > 1 and w[-1] in "을는은를가에이" else 0
 
@@ -200,6 +200,15 @@ _CONNECT_ENDS = ("말고", "는지", "인지", "는데", "인데", "지만", "�
 _CALLS = {"와", "아", "어", "야", "자", "오", "음", "왜", "이제"}   # 다음 말에 붙는 짧은 말
 
 
+_OPENERS = {"근데", "그런데", "그리고", "그래서", "그러니까", "하지만", "그래가지고"}   # 앞에서 끊기 좋은 말
+
+
+def _restarts(raw, k):
+    """k번째 말을 바로 뒤에서 다시 꺼내는가 ("허당 허당입니다", "날개 이 날개가")."""
+    w = raw[k].rstrip("?!.,~")
+    return len(w) >= 2 and any(x.startswith(w) and x.rstrip("?!.,~") != w for x in raw[k + 1:k + 3])
+
+
 def _pieces(seg, groups):
     """단어 묶음마다 segment 하나씩."""
     out = []
@@ -222,12 +231,20 @@ def split_by_breath(seg, max_chars):
         b, tail = words[k].get("breath", 0.0), raw[k].rstrip("\"'”’)]")
         if tail.endswith(("?", "!")):   # 말 주고받는 곳
             return -1000
-        if b < 0:
-            return 60
-        bonus = 30 if tail.endswith((".", "…", "~")) else 15 if sentence_end_word(raw[k]) or tail.endswith(_CONNECT_ENDS) else 0
+        nxt = raw[k + 1]
+        ends = tail.endswith((".", "…", "~") + _CONNECT_ENDS) or sentence_end_word(raw[k])
+        restart, call = _restarts(raw, k), nxt.startswith("여러분")
+        if b < 0:   # 소리가 이어짐: 말뜻이 끊기는 곳이 아니면 안 나눔
+            if call or not (ends or restart):
+                return 60
+            b = 0
+        bonus = 30 if tail.endswith((".", "…", "~")) else 25 if ends and not call else 0
+        if tail == nxt.rstrip("?!.,~") or (not ends and len(nxt) <= 4 and nxt.endswith("?")):   # 되풀이한 말, 짧은 물음은 붙임
+            bonus -= 50
+        bonus += 30 * restart + 15 * (nxt.rstrip(",") in _OPENERS)
         if tail in _CALLS:
             bonus -= 25
-        if k + 1 < n and _BOUND_RE.match(raw[k + 1]):
+        if _BOUND_RE.match(nxt):
             bonus -= 40
         return 20 - 60 * b - bonus + 12 * dangling_word(raw[k]) * (1 - b)
     best, back = [0] + [inf] * n, [0] * (n + 1)
