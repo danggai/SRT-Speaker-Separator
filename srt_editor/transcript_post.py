@@ -193,7 +193,11 @@ def split_segment(seg, max_chars):
 
 
 # 앞말 없이는 못 서는 말 (앞에서 끊으면 어색함)
-_BOUND_RE = re.compile(r"^(거|것|게|건|걸|말고|수|때|적|줄|분|분들)(는|은|를|을|이|가|도|만|에|의|예요|에요|고|니까|죠)?[?!.,~]*$")
+_BOUND_RE = re.compile(r"^(거|것|게|건|걸|말고|수|때|적|줄|분|분들)(는|은|를|을|이|가|도|만|에|의|예요|에요|고|니까|죠)?[?!.,~]*$|^같(은|이|아|습|았|긴|던)")
+
+
+_CONNECT_ENDS = ("말고", "는지", "인지", "는데", "인데", "지만", "니까", "면서", "라서", "아서", "어서", "씩")   # 뒤에서 끊기 좋은 이음말
+_CALLS = {"와", "아", "어", "야", "자", "오", "음", "왜", "이제"}   # 다음 말에 붙는 짧은 말
 
 
 def _pieces(seg, groups):
@@ -220,7 +224,9 @@ def split_by_breath(seg, max_chars):
             return -1000
         if b < 0:
             return 60
-        bonus = 30 if tail.endswith((".", "…", "~")) else 15 if sentence_end_word(raw[k]) else 0
+        bonus = 30 if tail.endswith((".", "…", "~")) else 15 if sentence_end_word(raw[k]) or tail.endswith(_CONNECT_ENDS) else 0
+        if tail in _CALLS:
+            bonus -= 25
         if k + 1 < n and _BOUND_RE.match(raw[k + 1]):
             bonus -= 40
         return 20 - 60 * b - bonus + 12 * dangling_word(raw[k]) * (1 - b)
