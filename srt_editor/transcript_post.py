@@ -192,6 +192,55 @@ def split_segment(seg, max_chars):
     return out
 
 
+# 앞말 없이는 못 서는 말 (앞에서 끊으면 어색함)
+_BOUND_RE = re.compile(r"^(거|것|게|건|걸|말고|수|때|적|줄|분|분들)(는|은|를|을|이|가|도|만|에|의|예요|에요|고|니까|죠)?[?!.,~]*$")
+
+
+def _pieces(seg, groups):
+    """단어 묶음마다 segment 하나씩."""
+    out = []
+    for p in groups:
+        timed = [w for w in p if "start" in w and "end" in w]
+        out.append({"start": timed[0]["start"] if timed else seg.get("start", 0.0),
+                    "end": timed[-1]["end"] if timed else seg.get("end", 0.0),
+                    "text": " ".join((w.get("word") or "").strip() for w in p),
+                    "words": p, "speaker": seg.get("speaker", "")})
+    return out
+
+
+def split_by_breath(seg, max_chars):
+    """숨 쉬는 곳에서 나눔: 끊는 값과 줄 길이 벌점의 합이 가장 작은 조합 (소리가 이어지면 피함)."""
+    words = seg.get("words") or []
+    n, limit, inf = len(words), max_chars + OVERFLOW_CHARS, float("inf")
+    raw = [(w.get("word") or "").strip() for w in words]
+
+    def cut_cost(k):
+        b, tail = words[k].get("breath", 0.0), raw[k].rstrip("\"'”’)]")
+        if tail.endswith(("?", "!")):   # 말 주고받는 곳
+            return -1000
+        if b < 0:
+            return 60
+        bonus = 30 if tail.endswith((".", "…", "~")) else 15 if sentence_end_word(raw[k]) else 0
+        if k + 1 < n and _BOUND_RE.match(raw[k + 1]):
+            bonus -= 40
+        return 20 - 60 * b - bonus + 12 * dangling_word(raw[k]) * (1 - b)
+    best, back = [0] + [inf] * n, [0] * (n + 1)
+    for e in range(1, n + 1):
+        cut, width = cut_cost(e - 1) if e < n else 0, -1
+        for s in range(e - 1, -1, -1):
+            width += len(raw[s]) + 1
+            if width > limit and s < e - 1:
+                break
+            c = best[s] + cut + max(0, 6 - width) ** 2 + max(0, width - max_chars) ** 2 * 0.5
+            if c < best[e]:
+                best[e], back[e] = c, s
+    groups, e = [], n
+    while e:
+        groups.append(words[back[e]:e])
+        e = back[e]
+    return _pieces(seg, groups[::-1])
+
+
 def split_at_pauses(seg, pause=None, min_chars=None):
     """단어 사이 쉼이 길거나 문장부호·종결어미로 끝나는 곳에서 segment를 먼저 나눈다 (글자 수가 적어도)."""
     pause = PAUSE_SPLIT if pause is None else pause
@@ -215,14 +264,7 @@ def split_at_pauses(seg, pause=None, min_chars=None):
     pieces.append(cur)
     if len(pieces) == 1:
         return [seg]
-    out = []
-    for p in pieces:
-        timed = [w for w in p if "start" in w and "end" in w]
-        out.append({"start": timed[0]["start"] if timed else seg.get("start", 0.0),
-                    "end": timed[-1]["end"] if timed else seg.get("end", 0.0),
-                    "text": " ".join((w.get("word") or "").strip() for w in p),
-                    "words": p, "speaker": seg.get("speaker", "")})
-    return out
+    return _pieces(seg, pieces)
 
 
 _CASUAL_DROP = re.compile(r"[.,。，](?!\d)|(?<!\d)[.,。，]")   # 숫자 사이(3.5, 100,000)는 남김
@@ -300,7 +342,8 @@ def build_lines(segments, max_chars=DEFAULT_MAX_CHARS, add_period=False, prompt_
     for seg in segments:
         if is_hallucination(seg.get("text") or "") or is_prompt_leak(seg.get("text") or "", words):
             continue
-        for piece in split_at_pauses(seg):
+        breath = any("breath" in w for w in seg.get("words") or [])
+        for piece in split_by_breath(seg, max_chars) if breath else split_at_pauses(seg):
             for l in split_segment(piece, max_chars):
                 l["text"] = finish_text(l["text"], add_period)
                 if l["text"] and not is_hallucination(l["text"]):

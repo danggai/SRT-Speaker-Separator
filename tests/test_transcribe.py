@@ -68,6 +68,41 @@ def short_segment_splits_at_pause_or_sentence_end_but_keeps_tiny_pieces():
        "부호 없어도 두 글자 이상 종결어미에서 나눔, '아니'·한 글자 '다'는 안 나눔")
 
 
+def lines_break_where_breath_is_and_stay_joined_when_voice_continues():
+    T = _tp()
+
+    def lines(pairs, mx=15):
+        ws = [{"word": w, "start": i * 0.5, "end": i * 0.5 + 0.45, "breath": b} for i, (w, b) in enumerate(pairs)]
+        seg = {"start": 0.0, "end": len(ws) * 0.5, "text": " ".join(w for w, _ in pairs), "words": ws}
+        return [l["text"] for l in T.build_lines([seg], mx)]
+    eq(lines([("안녕하시게", 1.0), ("제가", 0.06), ("1만팔을", 0.68), ("달성하게", 0.0), ("되었습니다", -1.0),
+              ("여러분들", 0.9), ("제가", -1.0), ("1만팔을", 0.86)]),
+       ["안녕하시게", "제가 1만팔을", "달성하게 되었습니다 여러분들", "제가 1만팔을"],
+       "숨 쉬는 곳에서 나누고, 소리가 이어지면 '습니다' 뒤라도 안 나눔")
+    eq(lines([("어때요?", 0.0), ("좋아요", 0.0)]), ["어때요?", "좋아요"], "물음표 뒤는 늘 나눔")
+    ws = ["가나다" + c for c in "강낭당랑망방상앙장"]
+    got = lines([(w, 0.0) for w in ws])
+    expect(all(len(t) <= 20 for t in got) and " ".join(got) == " ".join(ws), "숨이 없어도 글자 수 한도는 지킴")
+    eq(lines([("데뷔", 0.0), ("때", 0.0), ("말고", 0.0), ("이래본", 0.1), ("거는", 0.1), ("진짜처음인데", 0.0)]),
+       ["데뷔 때 말고", "이래본 거는 진짜처음인데"], "'거·것·수·때' 앞에서는 안 나눔")
+    eq(lines([("가" * 45, 0.0), ("나", 0.0)])[0], "가" * 15, "한도보다 긴 단어는 글자로 자름")
+
+
+def breath_is_measured_from_long_last_syllable_and_silence():
+    import numpy as np
+    from srt_editor import speech
+    sr = 16000
+    t = np.arange(int(sr * 2.0)) / sr
+    x = (0.3 * np.sin(2 * np.pi * 500 * t)).astype(np.float32)
+    x[int(0.9 * sr):sr] = 0   # 첫 단어 뒤만 소리가 꺼짐
+    ws = [{"word": "가나", "start": 0.1, "end": 0.6, "last": 0.4}, {"word": "다라", "start": 1.0, "end": 1.3, "last": 1.1},
+          {"word": "마바", "start": 1.6, "end": 1.9, "last": 1.7}, {"word": "7"}]
+    speech.add_breath([{"words": ws}, {"words": []}], x)
+    eq([w.get("breath") for w in ws], [1.0, -1.0, None, None], "늘이고 꺼지면 1, 이어지면 -1")
+    expect(all("last" not in w for w in ws))
+    eq(speech.romanize("안녕 AB"), "annyeongab")
+
+
 def hallucinations_and_repeats_are_removed():
     T = _tp()
     segs = [{"start": 0, "end": 2, "text": "안녕하세요 여러분"},
@@ -346,7 +381,8 @@ def whisper_repeat_loops_are_found_and_retried():
 
 @test
 def line_building():
-    steps(split_uses_word_times_and_interpolates_missing_ones, char_split_leaves_no_short_tail_and_balances_lines, short_segment_splits_at_pause_or_sentence_end_but_keeps_tiny_pieces, hallucinations_and_repeats_are_removed, timing_fix_removes_overlap_and_stretches_tiny_lines, short_gaps_between_lines_are_filled, period_option_adds_or_strips_whisper_period, whisper_repeat_loops_are_found_and_retried, learned_fixes_need_two_same_fixes_and_skip_kept_words, numbers_and_acronyms_read_aloud_for_alignment)
+    steps(lines_break_where_breath_is_and_stay_joined_when_voice_continues,
+          breath_is_measured_from_long_last_syllable_and_silence, split_uses_word_times_and_interpolates_missing_ones, char_split_leaves_no_short_tail_and_balances_lines, short_segment_splits_at_pause_or_sentence_end_but_keeps_tiny_pieces, hallucinations_and_repeats_are_removed, timing_fix_removes_overlap_and_stretches_tiny_lines, short_gaps_between_lines_are_filled, period_option_adds_or_strips_whisper_period, whisper_repeat_loops_are_found_and_retried, learned_fixes_need_two_same_fixes_and_skip_kept_words, numbers_and_acronyms_read_aloud_for_alignment)
 
 
 @test

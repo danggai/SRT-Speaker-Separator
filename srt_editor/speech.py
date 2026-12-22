@@ -92,6 +92,53 @@ def spoken_form(word):
     return re.sub(r"[A-Z]{2,}", lambda m: "".join(_LETTERS[c] for c in m.group(0)), w)
 
 
+_CHO = "g kk n d tt r m b pp s ss  j jj ch k t p h".split(" ")
+_JUNG = "a ae ya yae eo e yeo ye o wa wae oe yo u wo we wi yu eu ui i".split()
+_JONG = " g kk gs n nj nh d l lg lm lb ls lt lp lh m b bs s ss ng j ch k t p h".split(" ")
+
+
+def romanize(text):
+    """한글·영문 → 정렬용 로마자 (uroman이 없을 때)."""
+    out = ""
+    for c in text.lower():
+        k = ord(c) - 0xAC00
+        if 0 <= k < 11172:
+            out += _CHO[k // 588] + _JUNG[k % 588 // 28] + _JONG[k % 28]
+        elif "a" <= c <= "z":
+            out += c
+    return out
+
+
+def add_breath(segments, audio, sr=16000):
+    """단어마다 뒤에서 숨을 쉬는 정도 breath(0~1, 소리가 이어지면 -1): 끝음절이 길고 소리가 꺼질수록 큼.
+    단어의 last(끝음절 시작 시각)는 쓰고 지운다."""
+    import numpy as np
+    hop, size = sr // 100, sr // 25
+    win = np.hanning(size)
+    freq = np.fft.rfftfreq(size, 1 / sr)
+    band = (freq > 200) & (freq < 4000)   # 말소리 대역
+    for seg in segments:
+        words = [w for w in seg.get("words") or [] if "last" in w]
+        if len(words) > 1:
+            t0 = max(0.0, words[0]["start"] - 0.1)
+            x = audio[int(t0 * sr):int((words[-1]["end"] + 0.2) * sr)]
+            idx = np.arange(0, len(x) - size, hop)
+            if len(idx):
+                spec = np.abs(np.fft.rfft(x[idx[:, None] + np.arange(size)] * win))[:, band]
+                db = 20 * np.log10(np.sqrt((spec ** 2).mean(1)) + 1e-6)
+
+                def at(t):
+                    return int(min(len(db) - 1, max(0, (t - t0 - 0.02) * 100)))
+                for a, b in zip(words, words[1:]):
+                    valley = db[at(max(a["last"], b["start"] - 0.15)):at(b["start"]) + 7].min()
+                    dip = float(np.percentile(db[at(a["start"]):at(b["end"]) + 1], 80) - valley)
+                    length = min(1.0, max(0.0, (b["start"] - a["last"] - 0.12) / 0.28))
+                    a["breath"] = -1.0 if dip < 10 else round(length * min(1.0, (dip - 10) / 20), 3)
+        for w in words:
+            del w["last"]
+    return segments
+
+
 LOOP_MIN = 4        # 같은 문장이 이만큼 이어지면 Whisper 반복 오류로 봄
 LOOP_RETRY_CHUNK = 8   # 반복 구간을 다시 인식할 때 조각 길이 (초, 기본 30초보다 짧아야 반복에 덜 빠짐)
 

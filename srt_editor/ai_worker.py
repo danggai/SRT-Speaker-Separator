@@ -233,27 +233,35 @@ MMS_PAD = 0.3   # 정렬할 때 조각 앞뒤로 더 보는 길이 (초, 옆 조
 
 def _align_mms(segments, audio, device, progress=None):
     """다국어 MMS 정렬 모델로 단어 시간 맞추기 (한국어 wav2vec2보다 말 겹침에서 덜 밀림).
-    부품(uroman)이 없으면 None → 기존 정렬을 씀."""
+    한국어가 아닌데 uroman이 없으면 None → 기존 정렬을 씀."""
     try:
         import torch
         import torchaudio
-        import uroman
     except Exception:
         return None
     import speech
+    try:
+        import uroman
+        romanize = uroman.Uroman().romanize_string
+    except Exception:
+        text = "".join(s.get("text") or "" for s in segments)
+        if sum("가" <= c <= "힣" for c in text) * 2 < sum(c.isalpha() for c in text):
+            return None
+        romanize = speech.romanize
     status("정렬 모델 준비 중... (처음 한 번은 내려받아요)", "align", 61)
     bundle = torchaudio.pipelines.MMS_FA
     model = bundle.get_model(with_star=False).to(device).eval()
     tokenizer, aligner = bundle.get_tokenizer(), bundle.get_aligner()
     vocab = set(bundle.get_dict(star=None)) - {"-"}
-    rom = uroman.Uroman()
     wav_all = torch.from_numpy(audio)
     out = []
     for k, s in enumerate(segments):
         lo = max(0.0, s["start"] - MMS_PAD, segments[k - 1]["end"] if k else 0.0)
         hi = min(len(audio) / SR, s["end"] + MMS_PAD, segments[k + 1]["start"] if k + 1 < len(segments) else 1e9)
         words = (s.get("text") or "").split()
-        romz = ["".join(ch for ch in rom.romanize_string(speech.spoken_form(w)).lower() if ch in vocab) for w in words]
+        def to_rom(w):
+            return "".join(ch for ch in romanize(speech.spoken_form(w)).lower() if ch in vocab)
+        romz = [to_rom(w) for w in words]
         idx = [i for i, r in enumerate(romz) if r]   # 읽을 수 없는 단어는 시간 없이 둠 (앞뒤로 보간)
         ws = [{"word": w} for w in words]
         if idx and hi > lo:
@@ -265,6 +273,8 @@ def _align_mms(segments, audio, device, progress=None):
                 for i, sp in zip(idx, aligner(em[0], tokenizer([romz[i] for i in idx]))):
                     ws[i].update(start=round(lo + sp[0].start * ratio, 3), end=round(lo + sp[-1].end * ratio, 3),
                                  score=round(float(sum(t.score for t in sp) / len(sp)), 3))
+                    tail = next((c for c in reversed(words[i]) if c.isalnum()), "")   # 끝음절 시작 시각
+                    ws[i]["last"] = lo + sp[-min(len(sp), max(1, len(to_rom(tail))))].start * ratio
             except Exception:   # 소리가 글자보다 짧은 조각 등: 그 조각만 시간 없이
                 pass
         timed = [w for w in ws if "start" in w]
@@ -273,7 +283,7 @@ def _align_mms(segments, audio, device, progress=None):
         if progress:
             progress(100.0 * (k + 1) / len(segments))
     del model
-    return out
+    return speech.add_breath(out, audio)
 
 
 def _retry_loops(model, audio, segments, batch_size, lang):
