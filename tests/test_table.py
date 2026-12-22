@@ -12,6 +12,7 @@ def _entry(app, di, name="content"):
 
 
 def begin_text_edit(app, di):
+    app.focus_force()   # 실제 클릭은 창을 활성화하지만 흉내 낸 클릭은 아님
     click_row(app, di, "content")
     ent = _entry(app, di)
     expect(app.focus_get() is ent, f"{di}번 줄 자막 칸을 눌렀는데 입력칸에 포커스가 없어요")
