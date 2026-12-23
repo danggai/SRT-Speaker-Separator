@@ -101,6 +101,29 @@ def lines_break_where_breath_is_and_stay_joined_when_voice_continues():
     eq(lines([("가" * 45, 0.0), ("나", 0.0)])[0], "가" * 15, "한도보다 긴 단어는 글자로 자름")
 
 
+def lines_follow_habits_learned_from_edited_subtitles():
+    import pathlib
+    from srt_editor import transcript_post as post
+    expect(len(post._habits()) > 10000, "점수표 파일을 못 읽음")
+    ends = post.habit_scores("이걸 하고 있는데요 자 이제 시작해볼게요".split())
+    expect(ends[2] > 0 > ends[3], f"'있는데요' 뒤는 끊고 '자' 뒤는 붙이는 편: {ends}")
+    text = "제가 어제 방송을 했는데요 자 이제 오늘은 다른 걸 해보겠습니다"
+    seg = {"start": 0, "end": 6, "words": [{"word": w, "start": i * 0.5, "end": i * 0.5 + 0.45, "breath": 0.1}
+                                           for i, w in enumerate(text.split())]}
+    got = [p["text"] for p in post.split_by_breath(seg, 15)]
+    eq(" ".join(got), text, "글자는 그대로")
+    expect(any(t.endswith("했는데요") for t in got), f"말이 끝난 곳에서 나눔: {got}")
+    old = post.HABITS_FILE
+    try:   # 점수표가 없어도 예전 규칙으로 나눔
+        post.HABITS_FILE = pathlib.Path("없는파일.bin")
+        post._habits.cache_clear()
+        eq(post.habit_scores(["가"]), None)
+        eq(" ".join(p["text"] for p in post.split_by_breath(seg, 15)), text)
+    finally:
+        post.HABITS_FILE = old
+        post._habits.cache_clear()
+
+
 def breath_is_measured_from_long_last_syllable_and_silence():
     import numpy as np
     from srt_editor import speech
@@ -427,6 +450,7 @@ def whisper_repeat_loops_are_found_and_retried():
 @test
 def line_building():
     steps(lines_break_where_breath_is_and_stay_joined_when_voice_continues,
+          lines_follow_habits_learned_from_edited_subtitles,
           breath_is_measured_from_long_last_syllable_and_silence,
           made_up_credit_line_is_removed_but_real_words_stay,
           missed_speech_gaps_are_found_heard_again_and_inserted, split_uses_word_times_and_interpolates_missing_ones, char_split_leaves_no_short_tail_and_balances_lines, short_segment_splits_at_pause_or_sentence_end_but_keeps_tiny_pieces, hallucinations_and_repeats_are_removed, timing_fix_removes_overlap_and_stretches_tiny_lines, short_gaps_between_lines_are_filled, period_option_adds_or_strips_whisper_period, whisper_repeat_loops_are_found_and_retried, learned_fixes_need_two_same_fixes_and_skip_kept_words, numbers_and_acronyms_read_aloud_for_alignment)

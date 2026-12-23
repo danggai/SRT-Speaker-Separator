@@ -1,5 +1,9 @@
 """음성 인식 결과(whisperx segments) → 자막 줄. 글자 수로 나누기, 단어 시간 맞추기, 헛소리 거르기, 시간 정리."""
+import array
+import functools
+import pathlib
 import re
+import zlib
 
 MIN_DUR = 0.3       # 이보다 짧은 줄은 늘림 (초)
 DEFAULT_MAX_CHARS = 20   # 줄당 글자 수 기본값 (직접 만든 자막: 중앙값 10자, 90%가 19자 이하)
@@ -247,11 +251,56 @@ def _pieces(seg, groups):
     return out
 
 
+HABITS_FILE = pathlib.Path(__file__).with_name("split_habits.bin")   # 만들기: tools/train_split_habits.py
+HABIT_SCALE = 25   # 점수를 1바이트 정수로 담는 배율
+
+
+def habit_keys(words, i):
+    """i번째 단어 뒤에서 줄을 바꾸는 습관을 찾는 열쇠 (말끝·말머리 글자의 숫자 코드)."""
+    def at(j):
+        return words[j] if 0 <= j < len(words) else "∅"
+    a, b, p, n = at(i), at(i + 1), at(i - 1), at(i + 2)
+    la, lb = len(a), len(b)
+    keys = (f"L1={a[-1:]}", f"L2={a[-2:]}", f"L3={a[-3:]}", f"R1={b[:1]}", f"R2={b[:2]}", f"Rs={b[-2:]}", f"Rs1={b[-1:]}",
+            f"P={p[-1:]}_{a[-2:]}", f"LR={a[-2:]}_{b[:2]}", f"LR1={a[-1:]}_{b[:1]}", f"LRs={a[-2:]}_{b[-2:]}",
+            f"RN={b[-2:]}_{n[:1]}", f"Ns={n[-2:]}", f"ll={min(la, 6)}", f"lr={min(lb, 6)}", f"ll_lr={min(la, 5)}_{min(lb, 5)}")
+    return {zlib.crc32(k.encode()) for k in keys}
+
+
+def habit_word(word):
+    return re.sub(r"\W", "", word).lower()
+
+
+@functools.lru_cache(maxsize=1)
+def _habits():
+    """{열쇠: 점수}. 파일이 없거나 깨졌으면 빈 dict."""
+    try:
+        raw = HABITS_FILE.read_bytes()
+        n = len(raw) // 5
+        return dict(zip(array.array("I", raw[:4 * n]), array.array("b", raw[4 * n:])))
+    except (OSError, ValueError):
+        return {}
+
+
+def habit_scores(raw):
+    """단어마다 뒤에서 줄을 바꿀 만한 정도 (편집한 자막에서 배움, 0보다 크면 끊는 편). 점수표가 없으면 None."""
+    table = _habits()
+    if not table:
+        return None
+    words = [habit_word(w) for w in raw]
+    base = table.get(0, 0)   # 열쇠 0 = 기본값
+    return [(base + sum(table.get(k, 0) for k in habit_keys(words, i))) / HABIT_SCALE for i in range(len(words))]
+
+
 def split_by_breath(seg, max_chars):
-    """숨 쉬는 곳에서 나눔: 끊는 값과 줄 길이 벌점의 합이 가장 작은 조합 (소리가 이어지면 피함)."""
+    """숨 쉬는 곳과 평소 줄을 바꾸는 말에서 나눔: 끊는 값과 줄 길이 벌점의 합이 가장 작은 조합."""
     words = seg.get("words") or []
     n, limit, inf = len(words), max_chars + OVERFLOW_CHARS, float("inf")
     raw = [(w.get("word") or "").strip() for w in words]
+    habit = habit_scores(raw)
+    # 규칙 비중, 숨 비중, 소리가 이어질 때 벌점 (편집본 5편으로 맞춤)
+    rule, breath, voiced = (0.4, 75, 25) if habit else (1.0, 60, 60)
+    habit = habit or [0.0] * n
 
     def cut_cost(k):
         b, tail = words[k].get("breath", 0.0), raw[k].rstrip("\"'”’)]")
@@ -262,17 +311,19 @@ def split_by_breath(seg, max_chars):
         restart, call = _restarts(raw, k), nxt.startswith("여러분")
         if b < 0:   # 소리가 이어짐: 말뜻이 끊기는 곳이 아니면 안 나눔
             if call or not (ends or restart):
-                return 60
+                return voiced - 12 * habit[k]
             b = 0
         bonus = 30 if tail.endswith((".", "…", "~")) else 25 if ends and not call else 0
-        if tail == nxt.rstrip("?!.,~") or (not ends and len(nxt) <= 4 and nxt.endswith("?")):   # 되풀이한 말, 짧은 물음은 붙임
-            bonus -= 50
+        if tail == nxt.rstrip("?!.,~"):   # 되풀이한 말은 숨이 약하면 붙임
+            bonus -= max(0, 50 - 100 * b)
+        elif not ends and len(nxt) <= 4 and nxt.endswith("?"):   # 짧은 물음은 앞말에 붙임
+            bonus -= 50 / rule
         bonus += 30 * restart + 15 * (nxt.rstrip(",") in _OPENERS)
         if tail in _CALLS:
-            bonus -= 25
+            bonus -= 25 - 20 * b * (tail in ("이제", "자", "음"))
         if _BOUND_RE.match(nxt):
             bonus -= 40
-        return 20 - 60 * b - bonus + 12 * dangling_word(raw[k]) * (1 - b)
+        return 20 - 12 * habit[k] - breath * b - rule * bonus + 12 * dangling_word(raw[k]) * (1 - b)
     best, back = [0] + [inf] * n, [0] * (n + 1)
     for e in range(1, n + 1):
         cut, width = cut_cost(e - 1) if e < n else 0, -1
