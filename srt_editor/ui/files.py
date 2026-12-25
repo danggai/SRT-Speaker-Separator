@@ -87,7 +87,7 @@ class FileMixin:
 
     def open_file(self):
         """자막(.srt) 또는 음성/영상 파일을 선택해 연다 (드래그 앤 드롭과 같은 처리)."""
-        path = filedialog.askopenfilename(
+        paths = filedialog.askopenfilenames(
             title="자막(.srt) 또는 음성/영상 파일 선택",
             filetypes=[
                 ("자막 및 미디어 파일", "*.srt " + MEDIA_PATTERN),
@@ -96,8 +96,8 @@ class FileMixin:
                 ("모든 파일", "*.*"),
             ],
             parent=self)
-        if path:
-            self._open_paths([path])
+        if paths:
+            self._open_paths(list(paths))
 
     _MAX_RECENT_FILES = 5
 
@@ -154,18 +154,33 @@ class FileMixin:
             _save_config(cfg)
         return alive
 
+    @staticmethod
+    def _media_without_srt(media_paths):
+        """같은 이름의 SRT가 없는 미디어 (이름이 같고 확장자만 다르면 첫 파일만)."""
+        out = {}
+        for p in media_paths:
+            base = os.path.splitext(p)[0]
+            if not os.path.isfile(base + ".srt"):
+                out.setdefault(os.path.normcase(os.path.abspath(base)), p)
+        return list(out.values())
+
     def _open_paths(self, paths):
-        """열기·드래그 앤 드롭 공용: SRT는 바로, 미디어만이면 동명 SRT 또는 자동 생성."""
+        """열기·드래그 앤 드롭 공용: SRT는 바로, 미디어만이면 동명 SRT 또는 자동 생성 (여러 개면 차례로)."""
         srt_paths   = [p for p in paths if p.lower().endswith(".srt")]
         media_paths = [p for p in paths
                        if os.path.splitext(p.lower())[1] in MEDIA_EXTS]
 
-        if srt_paths:
+        def stem(p):
+            return os.path.normcase(os.path.splitext(p)[0])
+        todo = self._media_without_srt(media_paths)
+        if len(todo) > 1 and {stem(p) for p in srt_paths} <= {stem(p) for p in media_paths}:
+            self._ask_auto_transcribe(todo[0], batch=todo, skipped=len(media_paths) - len(todo))
+        elif srt_paths:
             self._load_srt(srt_paths[0])
             if media_paths:
                 self._load_media(media_paths[0])
         elif media_paths:
-            mp = media_paths[0]
+            mp = (todo or media_paths)[0]
             srt_candidate = os.path.splitext(mp)[0] + ".srt"
             if os.path.isfile(srt_candidate):
                 # 동명 SRT 있으면 바로 로드

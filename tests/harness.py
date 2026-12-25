@@ -171,6 +171,11 @@ def setup():
         return ctx.paths.pop(0) if ctx.paths else ""
     for name in ("askopenfilename", "asksaveasfilename", "askdirectory"):
         setattr(fd, name, _path)
+
+    def _paths(**kw):   # 문자열 하나 또는 목록
+        got = _path()
+        return tuple(got) if isinstance(got, list) else (got,) if got else ()
+    fd.askopenfilenames = _paths
     _install_thread_after()
     gc.disable()   # 스레드에서 도는 GC가 Tk 변수를 지우다 mainloop 없이 멈추므로, 메인 스레드(pump)에서만 돌림
 

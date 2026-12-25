@@ -3,7 +3,8 @@ import os
 import tkinter as tk
 from .. import dialogs as messagebox
 
-from .. import learned_fixes, theme, transcript_post
+from .. import learned_fixes, line_speakers, srt_io, theme, transcript_post
+from ..ai_runtime import AIMissing
 from ..config import _add_recent_token, _load_config, _save_config
 from ..srt_io import format_srt_time
 from ..speech import _DEFAULT_ASR_MODE, _friendly_transcribe_error
@@ -121,8 +122,8 @@ class TranscribeMixin:
                 return
         self._ask_auto_transcribe(self.media_path, replacing=bool(self.subtitles))
 
-    def _ask_auto_transcribe(self, media_path, replacing=False):
-        """자막 자동 생성 여부 및 방식 선택 창 (설정창과 같은 카드 스타일)."""
+    def _ask_auto_transcribe(self, media_path, replacing=False, batch=None, skipped=0):
+        """자막 자동 생성 여부 및 방식 선택 창 (설정창과 같은 카드 스타일). batch: 차례로 만들 파일들."""
         win = tk.Toplevel(self)
         win.withdraw()
         win.title("자막 자동 생성")
@@ -132,8 +133,13 @@ class TranscribeMixin:
         win.transient(self)
         outer, inner, footer = self._make_scrollable(win, with_footer=True)
         outer.pack(fill="both", expand=True)
-        self._settings_title(inner, "자막 자동 생성", f"{os.path.basename(media_path)}\n" + (
-            "음성을 인식해 자막을 새로 만들어요." if replacing else "같은 이름의 SRT 파일이 없어요. 자동으로 만들까요?"))
+        if batch:
+            head = (f"{os.path.basename(media_path)} 외 {len(batch) - 1}개\n차례로 만들어 원본 옆에 저장해요."
+                    + (f" (자막 있는 파일 등 {skipped}개는 건너뜀)" if skipped else ""))
+        else:
+            head = f"{os.path.basename(media_path)}\n" + (
+                "음성을 인식해 자막을 새로 만들어요." if replacing else "같은 이름의 SRT 파일이 없어요. 자동으로 만들까요?")
+        self._settings_title(inner, "자막 자동 생성", head)
 
         mode_var = tk.StringVar(value="text")
         card = self._settings_card(inner, "생성 방식")
@@ -258,7 +264,7 @@ class TranscribeMixin:
             _save_config(_cfg)
             win.destroy()
             self._auto_transcribe(media_path, with_diarize=(mode_var.get() == "diarize"),
-                                   hf_token=hf_tok)
+                                   hf_token=hf_tok, batch=batch)
 
         btn_row = tk.Frame(footer, bg=BG)
         btn_row.pack(fill="x", padx=24, pady=(12, 14))
@@ -268,8 +274,49 @@ class TranscribeMixin:
                     font=(theme.FONT_FAMILY, 10), padx=18, pady=8).pack(side="right", padx=(0, 8))
         present_dialog(win, self)
 
-    def _auto_transcribe(self, media_path, with_diarize=False, hf_token=""):
-        """Whisper로 자막 자동 생성 후 임시 로드 (파일 저장 안 함)."""
+    @staticmethod
+    def _save_auto_srt(media_path, segs, conf):
+        """자동 자막을 원본 옆 SRT로 저장하고 경로를 돌려줌 (있던 파일은 덮어쓰지 않음)."""
+        base = os.path.splitext(media_path)[0]
+        path, n = base + ".srt", 2
+        while os.path.exists(path):
+            path, n = f"{base} ({n}).srt", n + 1
+        subs = [{"timestamp": f"{format_srt_time(s['start'])} --> {format_srt_time(s['end'])}",
+                 "text": s["text"], "speaker": s.get("speaker") or ""} for s in segs]
+        meta = {}
+        if srt_io.g_display_pattern != srt_io.DEFAULT_DISPLAY_PATTERN:
+            meta["display_pattern"] = srt_io.g_display_pattern
+        if any(s.get("gaps") for s in segs):
+            meta["word_gaps"] = [[round(g * 100) for g in s.get("gaps") or ()] for s in segs]
+        if conf is not None and len(conf) == len(segs):
+            meta["auto_lines"] = list(range(len(segs)))
+            mask = line_speakers.unsure_mask([float(c) for c in conf], [True] * len(segs))
+            meta["check_lines"] = [i for i, m in enumerate(mask) if m]
+        srt_io.write_srt_tagged(subs, path, meta or None, sidecar=True)
+        return path
+
+    def _finish_batch(self, total, saved, failed, cancelled=False):
+        """여러 파일 자동 자막 마무리: 최근 목록에 넣고 첫 결과를 연다. saved: [(미디어, SRT)], failed: [(이름, 이유)]."""
+        for _, srt in reversed(saved):
+            self._add_recent_file(srt)
+        if cancelled:
+            if saved:
+                show_toast(self, f"중단했어요 · {len(saved)}개는 저장됨", duration_ms=3000)
+            return
+        if saved and not (self._unsaved and self.subtitles):   # 저장 안 한 작업은 그대로 둠
+            media, srt = saved[0]
+            self._load_srt(srt)
+            if self.media_path != media:
+                self._load_media(media)
+            self.after(400, self._offer_name_review)
+        if failed:
+            why = "\n".join(f"{n}: {(e.strip().splitlines() or ['알 수 없는 오류'])[0]}" for n, e in failed)
+            messagebox.showwarning("자동 자막", f"{total}개 중 {len(saved)}개를 만들었어요.\n{why}", parent=self)
+        else:
+            show_toast(self, f"자막 {len(saved)}개를 만들어 저장했어요", duration_ms=3000)
+
+    def _auto_transcribe(self, media_path, with_diarize=False, hf_token="", batch=None):
+        """Whisper로 자막 자동 생성 후 임시 로드 (파일 저장 안 함). batch: 여러 파일을 차례로 만들어 바로 저장."""
         import threading
 
         import time as _time
@@ -277,8 +324,11 @@ class TranscribeMixin:
         # ── 진행 카드: 메인 창을 흐리게 덮고 가운데에 표시 ─────────
         prog = DimOverlay(self)
         card = prog.card
-        tk.Label(card, text="자막 자동 생성 중", bg=BG2, fg=FG,
-                 font=(theme.FONT_FAMILY, 11, "bold")).pack(padx=40, pady=(18, 2))
+        _title = tk.Label(card, text="자막 자동 생성 중", bg=BG2, fg=FG, font=(theme.FONT_FAMILY, 11, "bold"))
+        _title.pack(padx=40, pady=(18, 2))
+        _name = tk.Label(card, text="", bg=BG2, fg=FG_DIM, font=(theme.FONT_FAMILY, 9), wraplength=380)
+        if batch:
+            _name.pack(pady=(0, 4))
         _status = tk.Label(card, text="AI 부품 시작 중...", bg=BG2, fg=FG, font=(theme.FONT_FAMILY, 9, "bold"))
         _status.pack()
         _sub = tk.Label(card, text="", bg=BG2, fg=FG_DIM, font=(theme.FONT_FAMILY, 8))
@@ -293,6 +343,7 @@ class TranscribeMixin:
         _pct_id = _bar_cv.create_text(BAR_W//2, BAR_H//2, text="0%",
                                        fill=FG_DIM, font=(theme.FONT_FAMILY, 8, "bold"))
 
+        _saved, _failed = [], []   # 여러 파일일 때 결과
         _pstate = {"target": 0.0, "cur": 0.0, "phase": 0.0, "run": True, "cancelled": False,
                    "t0": _time.time(), "tick": 0}
 
@@ -304,6 +355,8 @@ class TranscribeMixin:
             _pstate["run"] = False
             try: prog.destroy()
             except Exception: pass
+            if batch:
+                self._finish_batch(len(batch), _saved, _failed, cancelled=True)
 
         flat_button(card, "중단", _cancel, bg="#3A2A2A", fg="#E08080", hover="#4A3232",
                     padx=16, pady=5).pack(pady=(12, 16))
@@ -346,46 +399,84 @@ class TranscribeMixin:
         _num_spk, _exact = self._get_diarize_spk_settings()
         _sens = self._get_diarize_sensitivity()
 
-        def _worker():
-            try:
-                _cancelled = lambda: _pstate.get("cancelled")
+        _cancelled = lambda: _pstate.get("cancelled")
 
-                def _on_ev(ev, lo=0.0, hi=100.0):
-                    if ev.get("type") == "status":
-                        msg, pct = ev.get("msg", ""), ev.get("pct")
-                        pct = None if pct is None else lo + (hi - lo) * float(pct) / 100.0
-                        self.after(0, lambda: _set(msg, pct))
+        def _make(media_path):
+            """한 파일의 (자막 줄, 화자 확신도, 바로잡은 말 수). 중단하면 None."""
+            def _on_ev(ev, lo=0.0, hi=100.0):
+                if ev.get("type") == "status":
+                    msg, pct = ev.get("msg", ""), ev.get("pct")
+                    pct = None if pct is None else lo + (hi - lo) * float(pct) / 100.0
+                    self.after(0, lambda: _set(msg, pct))
 
-                res = self._run_ai_job({"type": "transcribe", "media": media_path, "mode": _mode,
-                                        "language": _lang, "asr_hint": _hint,
-                                        "batch": _bidx},
-                                       on_event=lambda ev: _on_ev(ev, 0, 72 if with_diarize else 90),
-                                       cancelled=_cancelled)
+            res = self._run_ai_job({"type": "transcribe", "media": media_path, "mode": _mode,
+                                    "language": _lang, "asr_hint": _hint,
+                                    "batch": _bidx},
+                                   on_event=lambda ev: _on_ev(ev, 0, 72 if with_diarize else 90),
+                                   cancelled=_cancelled)
+            if _cancelled():
+                return
+            segments = res["segments"]
+
+            self.after(0, lambda: _set("자막 줄 나누는 중...", 72 if with_diarize else 92))
+            split_segs = transcript_post.build_lines(
+                segments, getattr(self, "_transcribe_max_chars", transcript_post.DEFAULT_MAX_CHARS), getattr(self, "_transcribe_period", False),
+                prompt_words=getattr(self, "_proper_nouns", None) if _hint else None)
+            _fixed = self._apply_learned_fixes(split_segs)
+
+            _auto = None
+            if with_diarize and split_segs:
+                hf_tok = hf_token or getattr(self, "_hf_token", "") or _load_config().get("hf_token", "")
+                dres = self._run_ai_job(
+                    {"type": "diarize", "media": media_path, "hf_token": hf_tok,
+                     "intervals": [[sg["start"], sg["end"]] for sg in split_segs],
+                     "num_speakers": _num_spk, "exact": _exact,
+                     "sensitivity": _sens},
+                    on_event=lambda ev: _on_ev(ev, 72, 94), cancelled=_cancelled)
                 if _cancelled():
                     return
-                segments = res["segments"]
+                for sg, lab in zip(split_segs, dres["labels"]):
+                    sg["speaker"] = f"화자 {lab + 1}" if lab >= 0 else ""
+                _auto = dres["conf"]
+            return split_segs, _auto, _fixed
 
-                self.after(0, lambda: _set("자막 줄 나누는 중...", 72 if with_diarize else 92))
-                split_segs = transcript_post.build_lines(
-                    segments, getattr(self, "_transcribe_max_chars", transcript_post.DEFAULT_MAX_CHARS), getattr(self, "_transcribe_period", False),
-                    prompt_words=getattr(self, "_proper_nouns", None) if _hint else None)
-                _fixed = self._apply_learned_fixes(split_segs)
+        def _next_file(i, path):
+            _title.configure(text=f"자막 자동 생성 중 ({i}/{len(batch)})")
+            _name.configure(text=_os.path.basename(path))
+            _status.configure(text="AI 부품 시작 중...")
+            _pstate["target"] = _pstate["cur"] = 0.0
 
-                _auto = None
-                if with_diarize and split_segs:
-                    hf_tok = hf_token or getattr(self, "_hf_token", "") or _load_config().get("hf_token", "")
-                    dres = self._run_ai_job(
-                        {"type": "diarize", "media": media_path, "hf_token": hf_tok,
-                         "intervals": [[sg["start"], sg["end"]] for sg in split_segs],
-                         "num_speakers": _num_spk, "exact": _exact,
-                         "sensitivity": _sens},
-                        on_event=lambda ev: _on_ev(ev, 72, 94), cancelled=_cancelled)
+        def _batch_worker():
+            for i, path in enumerate(batch, 1):
+                self.after(0, lambda i=i, path=path: None if _cancelled() else _next_file(i, path))
+                try:
+                    made = _make(path)
+                    if made is None or _cancelled():
+                        return
+                    if not made[0]:
+                        raise ValueError("알아들은 말이 없어요")
+                    _saved.append((path, self._save_auto_srt(path, made[0], made[1])))
+                except Exception as e:   # noqa: BLE001  (한 파일이 실패해도 나머지는 계속)
                     if _cancelled():
                         return
-                    for sg, lab in zip(split_segs, dres["labels"]):
-                        sg["speaker"] = f"화자 {lab + 1}" if lab >= 0 else ""
-                    _auto = dres["conf"]
+                    _failed.append((_os.path.basename(path), _friendly_transcribe_error(str(e))))
+                    if isinstance(e, AIMissing):   # 나머지도 똑같이 실패
+                        break
 
+            def _end():
+                if _cancelled():
+                    return
+                _pstate["run"] = False
+                prog.destroy()
+                self._finish_batch(len(batch), _saved, _failed)
+            self.after(0, _end)
+
+        def _worker():
+            try:
+                made = _make(media_path)
+                if made is None:
+                    return
+                split_segs, _auto, _fixed = made
                 srt_lines = []
                 for i, seg in enumerate(split_segs, 1):
                     srt_lines += [str(i), f"{format_srt_time(seg['start'])} --> {format_srt_time(seg['end'])}",
@@ -448,7 +539,7 @@ class TranscribeMixin:
                     messagebox.showerror("오류", err, parent=self)
                 self.after(0, _ee)
 
-        threading.Thread(target=_worker, daemon=True).start()
+        threading.Thread(target=_batch_worker if batch else _worker, daemon=True).start()
 
     # ── 고유명사 사전 (자동 자막 인식 가중치, 수동 등록/관리) ─────────
     def _ensure_proper_nouns_init(self):

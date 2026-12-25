@@ -515,5 +515,81 @@ def max_chars_survives_restart_and_shows_on_drop(app):
 
 
 @test
+def several_files_are_transcribed_in_turn_and_saved(app):
+    from harness import pump, sample_subs, toplevels, write_srt_file, write_wav
+    from srt_editor.srt_io import parse_srt, read_srt_meta
+    d = fresh_dir()
+    wavs = [str(write_wav(d / f"{n}.wav", seconds=3)) for n in ("가", "나", "다", "라")]
+    write_srt_file(d / "라.srt", sample_subs(2))   # 자막이 이미 있는 파일
+    old = (d / "라.srt").read_bytes()
+    jobs = []
+
+    def fake(job, on_event=None, cancelled=None):
+        name = os.path.basename(job["media"])[0]
+        jobs.append((job["type"], name))
+        if name == "나":
+            raise RuntimeError("소리가 깨졌어요")
+        if job["type"] == "diarize":
+            return {"labels": [0, 1], "conf": [0.9, 0.1]}
+        return {"segments": [{"start": 0.2, "end": 1.0, "text": f"{name} 안녕하세요"},
+                             {"start": 1.5, "end": 2.5, "text": "반갑습니다"}], "language": "ko"}
+    app._run_ai_job = fake
+    # 열기 창에서 여러 개 → 설정은 한 번만 묻고 자막 없는 것만 넘김
+    ctx.paths[:] = [wavs + [str(d / "라.srt")]]
+    app.open_file()
+    pump(0.3)
+    wins = [w for w in toplevels() if w.title() == "자막 자동 생성"]
+    eq(len(wins), 1, "설정 창은 하나")
+    wins[0].destroy()
+    asked = []
+    app._ask_auto_transcribe = lambda p, **k: asked.append((p, k))
+    app._open_paths(wavs)
+    app._open_paths(wavs[2:])   # 자막 없는 게 하나뿐이면 평소처럼
+    del app._ask_auto_transcribe
+    eq(asked, [(wavs[0], {"batch": wavs[:3], "skipped": 1}), (wavs[2], {})])
+
+    app._auto_transcribe(wavs[0], with_diarize=True, hf_token="x", batch=wavs[:3])
+    wait_until(lambda: ctx.msgs, 10, "마무리 안내")
+    eq([n for t, n in jobs if t == "transcribe"], ["가", "나", "다"], "하나가 실패해도 다음 파일로")
+    expect("3개 중 2개" in ctx.msgs[0][2] and "나.wav" in ctx.msgs[0][2], ctx.msgs)
+    eq([(s["speaker"], s["text"]) for s in parse_srt(d / "다.srt")], [("화자 1", "다 안녕하세요"), ("화자 2", "반갑습니다")])
+    eq(read_srt_meta(d / "다.srt").get("auto_lines"), [0, 1], "자동 표시도 저장")
+    expect(not (d / "나.srt").exists() and (d / "라.srt").read_bytes() == old, "실패·기존 자막은 안 건드림")
+    eq((app.save_path, app.media_path, app._unsaved), (str(d / "가.srt"), wavs[0], False), "첫 결과를 엶")
+    eq(app._save_auto_srt(wavs[3], [], None), str(d / "라 (2).srt"), "그 사이 생긴 자막도 안 덮음")
+
+    # 저장 안 한 작업이 있으면 그대로 두고, 중단하면 끝난 것까지만 남김
+    app.subtitles[0]["text"], app._unsaved = "고치는 중", True
+    app._finish_batch(1, [(wavs[2], str(d / "다.srt"))], [])
+    eq((app.save_path, app.subtitles[0]["text"]), (str(d / "가.srt"), "고치는 중"))
+    app._unsaved = False
+    jobs.clear()
+    more = [str(write_wav(d / f"{n}.wav", seconds=3)) for n in ("마", "바", "사")]
+
+    def stop_at_second(job, on_event=None, cancelled=None):
+        if len(jobs) == 1:
+            jobs.append("대기")
+            while not cancelled():
+                import time
+                time.sleep(0.02)
+        return fake(job)
+    app._run_ai_job = stop_at_second
+    app._auto_transcribe(more[0], batch=more)
+    wait_until(lambda: "대기" in jobs, 10, "두 번째 파일")
+    pump(0.2)
+
+    def walk(w):
+        for c in w.winfo_children():
+            yield c
+            yield from walk(c)
+    texts = [w.cget("text") for w in walk(app) if w.winfo_class() == "Label"]
+    expect("자막 자동 생성 중 (2/3)" in texts and "바.wav" in texts, texts)
+    stop = next(w for w in walk(app) if type(w).__name__ == "FlatButton" and w.itemcget("label", "text") == "중단")
+    stop.event_generate("<ButtonRelease-1>", x=3, y=3)
+    pump(0.4)
+    eq([(d / f"{n}.srt").exists() for n in ("마", "바", "사")], [True, False, False])
+
+
+@test
 def toolbar_layout(app):
     steps(toolbar_button_asks_before_replacing_and_opens_options, slide_opens_and_closes_sections_smoothly, narrow_window_hides_shortcut_buttons_and_restores_them)
