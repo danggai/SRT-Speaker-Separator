@@ -215,7 +215,7 @@ class TranscribeMixin:
 
         # 화자 설정 (켰을 때만 보임)
         diar_holder, diar_anchor = tk.Frame(inner, bg=BG), tk.Frame(inner, bg=BG)
-        diar_anchor.pack()
+        diar_anchor.pack(pady=(0, 18))
         saved_token = getattr(self, "_hf_token", "") or _load_config().get("hf_token", "")
         hf_tok_var = tk.StringVar(value=saved_token)
         card = self._settings_card(diar_holder)

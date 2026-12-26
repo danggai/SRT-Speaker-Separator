@@ -337,6 +337,44 @@ def slide_opens_and_closes_sections_smoothly(app):
         W.ANIMATE = False
         win.destroy()
 
+def opened_section_scrolls_into_view(app):
+    import tkinter as tk
+    import srt_editor.widgets as W
+    from harness import pump
+    win = tk.Toplevel(app)
+    win.geometry("400x300+10+10")
+    outer, inner = app._make_scrollable(win)
+    outer.pack(fill="both", expand=True)
+    tk.Frame(inner, height=240, width=50).pack()
+    row = tk.Label(inner, text="누르는 줄")
+    row.pack()
+    box, tall = tk.Frame(inner, height=150, width=50, bg="#446"), tk.Frame(inner, height=900, width=50)
+    pump(0.3)
+    view = W._scroll_view(box)
+
+    def y(w):
+        return w.winfo_rooty() - view.winfo_rooty()
+    try:
+        for W.ANIMATE in (False, True):
+            W.slide(box, True, fill="x")
+            pump(0.1)
+            half = view.canvasy(0)
+            pump(0.5)
+            end = view.canvasy(0)
+            expect(0 < half < end if W.ANIMATE else half == end > 0, f"부드럽게 스크롤됨 {half} → {end}")
+            expect(y(row) >= 0 and y(box) + 150 <= view.winfo_height(), f"펼친 칸이 다 보임 {y(row)} {y(box)}")
+            expect(not [w for w in win.winfo_children() if isinstance(w, tk.Canvas)], "덮개는 치움")
+            W.slide(box, False)
+            pump(0.5)
+            eq((view.canvasy(0), box.winfo_manager()), (0, ""), "접으면 제자리로")
+        W.slide(tall, True, fill="x")
+        pump(0.5)
+        expect(0 <= y(row) and y(tall) <= 75, f"화면보다 긴 칸은 누른 줄까지만 올림 {y(row)} {y(tall)}")
+    finally:
+        W.ANIMATE = False
+        win.destroy()
+
+
 def narrow_window_hides_shortcut_buttons_and_restores_them(app):
     from harness import pump
     load_sample(app, n=4)
@@ -650,4 +688,4 @@ def several_files_are_transcribed_in_turn_and_saved(app):
 
 @test
 def toolbar_layout(app):
-    steps(toolbar_button_asks_before_replacing_and_opens_options, slide_opens_and_closes_sections_smoothly, narrow_window_hides_shortcut_buttons_and_restores_them)
+    steps(toolbar_button_asks_before_replacing_and_opens_options, slide_opens_and_closes_sections_smoothly, opened_section_scrolls_into_view, narrow_window_hides_shortcut_buttons_and_restores_them)

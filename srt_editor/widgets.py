@@ -1,5 +1,6 @@
 """공용 커스텀 위젯 (툴팁, 슬라이더, 색상 선택, 팝업 메뉴)."""
 import colorsys
+import time
 import tkinter as tk
 
 from . import theme
@@ -676,6 +677,7 @@ def _gradient_bar_rows(width, height, fill_w, phase, bg_color):
 
 ANIMATE = True          # 펼침·접힘 애니메이션 (테스트에서는 끔)
 SLIDE_MS = 200
+GLIDE_MS = 320           # 넘칠 때 스크롤하는 시간
 
 
 def _scroll_view(widget):
@@ -686,8 +688,47 @@ def _scroll_view(widget):
     return w if w is not None else widget.winfo_toplevel()
 
 
+def _scroll_room(view, widget, show):
+    """펼친 칸을 다 보이려면(show) / 접은 뒤 위치에 맞추려면 스크롤할 거리(px). 필요 없으면 0."""
+    if not isinstance(view, tk.Canvas) or not view.bbox("all"):
+        return 0
+    _, top, _, bottom = view.bbox("all")
+    pos, vh = view.canvasy(0), view.winfo_height()
+    if not show:
+        return min(0, round(max(top, bottom - widget.winfo_height() - vh) - pos))
+    y = widget.winfo_rooty() - view.winfo_rooty()
+    # 방금 누른 줄은 화면에 남김
+    return max(0, round(min(y + widget.winfo_height() + 24 - vh, y - 70, bottom - vh - pos)))
+
+
+def _glide(view, dist, then=None):
+    """view를 dist px만큼 부드럽게 스크롤한 뒤 then(). 도중에 직접 스크롤하면 거기서 멈춤."""
+    if dist:
+        view.configure(scrollregion=view.bbox("all"))
+        _, top, _, bottom = view.bbox("all")
+        start, t0, last = view.canvasy(0), time.perf_counter(), [view.canvasy(0)]
+
+    def step():
+        try:
+            t = min(1.0, (time.perf_counter() - t0) * 1000 / GLIDE_MS) if ANIMATE else 1.0
+            if abs(view.canvasy(0) - last[0]) <= 1:
+                view.yview_moveto((start + dist * (1 - (1 - t) ** 3) - top) / (bottom - top))
+                last[0] = view.canvasy(0)
+                if t < 1.0:
+                    view.after(12, step)
+                    return
+            if then:
+                then()
+        except tk.TclError:   # 그 사이 창이 닫힘
+            pass
+    if dist:
+        step()
+    elif then:
+        then()
+
+
 def slide(widget, show, animate=True, **pack_kw):
-    """선택에 따라 나타나고 사라지는 칸을 스르륵 펼치거나 접는다. pack_kw는 펼칠 때 pack 옵션.
+    """선택에 따라 나타나고 사라지는 칸을 스르륵 펼치거나 접는다. 화면을 넘치면 대신 부드럽게 스크롤. pack_kw는 펼칠 때 pack 옵션.
     실제 칸을 매 프레임 다시 배치하면 느려서, 바뀌기 전·후 화면을 찍어 그림만 움직인 뒤 실제 화면으로 바꾼다."""
     shown = widget.winfo_manager() == "pack"
     if show == shown:
@@ -701,7 +742,7 @@ def slide(widget, show, animate=True, **pack_kw):
 
     top = widget.winfo_toplevel()
     try:
-        ok = animate and ANIMATE and top.winfo_viewable() and (show or widget.winfo_ismapped())
+        ok = animate and top.winfo_viewable() and (show or widget.winfo_ismapped())
     except tk.TclError:
         ok = False
     if not ok:
@@ -712,9 +753,16 @@ def slide(widget, show, animate=True, **pack_kw):
     top.update_idletasks()
     vx, vy = view.winfo_rootx() - top.winfo_rootx(), view.winfo_rooty() - top.winfo_rooty()
     vw, vh = view.winfo_width(), view.winfo_height()
-    before = _capture_client(top, refresh=False)
+    if not show:   # 접으면 짧아져 위치가 당겨질 만큼 먼저 스크롤
+        up = _scroll_room(view, widget, False)
+        if up:
+            _glide(view, up, apply)
+            return
+    before = _capture_client(top, refresh=False) if ANIMATE else None
     if before is None or vw <= 1 or vh <= 1:
         apply()
+        top.update_idletasks()
+        _glide(view, show and _scroll_room(view, widget, True))
         return
     if not show:
         y0, H = widget.winfo_rooty() - view.winfo_rooty(), widget.winfo_height()
@@ -727,6 +775,11 @@ def slide(widget, show, animate=True, **pack_kw):
     apply()   # 실제 배치는 덮개 아래에서 한 번만
     top.update_idletasks()
     if show:
+        down = _scroll_room(view, widget, True)
+        if down:
+            ov.destroy()
+            _glide(view, down)
+            return
         y0, H = widget.winfo_rooty() - view.winfo_rooty(), widget.winfo_height()
     ov.tk.call("lower", ov._w)   # 덮개를 잠깐 내려 바뀐 화면을 찍음 (그리기 전이라 깜빡이지 않음)
     after = _capture_client(top, refresh=False)
