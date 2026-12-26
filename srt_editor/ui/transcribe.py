@@ -15,10 +15,10 @@ from ..widgets import (DarkScrollbar, DimOverlay, Segmented, ToggleSwitch, _grad
 
 _USE_MODES = {"draft": "balanced", "final": "best"}   # 용도 → 인식 모드
 _DRAFT_MODES = ("fast", "balanced")
+_USE_NOTES = {"draft": "빠르지만 정확도가 떨어져요", "final": "느리지만 더 정확해요 · 짧은 추임새까지 받아 적어요"}
 # 자막 길이 예시: 같은 말을 (어울리는 영상, [(자막, 시간)])
 _LENGTH_SAMPLES = {
-    "short": ("빠른 예능 · 쇼츠", [("오늘은", "1초"), ("다 같이 모여서", "1초"), ("신작 게임을 해볼 건데요", "2초")]),
-    "normal": ("토크 · 일반 편집", [("오늘은 다 같이 모여서", "2초"), ("신작 게임을 해볼 건데요", "2초")]),
+    "short": ("토크 · 예능 (숨 쉬는 곳마다 짧게)", [("오늘은 다 같이 모여서", "2초"), ("신작 게임을 해볼 건데요", "2초")]),
     "long": ("팟캐스트 · 다큐 (한 문장씩)", [("오늘은 다 같이 모여서 신작 게임을 해볼 건데요", "4초")]),
     "custom": ("한 줄 최대 글자 수를 직접 정해요", [("오늘은 다 같이 모여서", ""), ("신작 게임을 해볼 건데요", "")]),
 }
@@ -97,8 +97,7 @@ class TranscribeMixin:
                 show_toast(self, "받아 적지 못했어요")
                 return
             words = set(getattr(self, "_proper_nouns", None) or ())
-            period = getattr(self, "_transcribe_period", False)
-            lines = [{"text": transcript_post.finish_text(t, period) if t else ""} for t in texts]
+            lines = [{"text": transcript_post.finish_text(t, self._transcribe_punct) if t else ""} for t in texts]
             self._apply_learned_fixes(lines)
             alive = {id(s) for s in self.subtitles}
             pairs = [(s, l["text"]) for s, l in zip(subs, lines)
@@ -142,7 +141,7 @@ class TranscribeMixin:
             self._transcribe_length = var.get()
             cfg = _load_config(); cfg["transcribe_length"] = var.get(); _save_config(cfg)
             _show(None)
-        options = [("짧게", "short"), ("보통", "normal"), ("길게", "long")]
+        options = [("짧게", "short"), ("길게", "long")]
         if custom:
             options.append((custom, "custom"))
         width = 400
@@ -167,7 +166,7 @@ class TranscribeMixin:
 
     def _line_length(self):
         """(줄당 최대 글자 수, 문장 단위로 이어 붙일지)."""
-        kind = getattr(self, "_transcribe_length", "normal")
+        kind = getattr(self, "_transcribe_length", "short")
         return transcript_post.LENGTH_CHARS.get(kind, self._transcribe_max_chars), kind == "long"
 
     def _ask_auto_transcribe(self, media_path, replacing=False, batch=None, skipped=0, diarize=False):
@@ -196,10 +195,16 @@ class TranscribeMixin:
         cpu = self._diarize_device_var.get() == "cpu"
 
         card = self._settings_card(inner)
-        left, right = self._settings_row(card, "◆", "용도", "초안용은 빨리 훑어볼 때, 최종용은 편집에 쓸 때"
-                                         + (" (CPU에서는 최종용이 많이 느려요)" if cpu else ""))
+        left, _ = self._settings_row(card, "◆", "용도")
         use_var = tk.StringVar(value="draft" if self._diarize_mode_var.get() in _DRAFT_MODES else "final")
-        Segmented(left, [("초안용", "draft"), ("최종용", "final")], use_var).pack(anchor="w", pady=(10, 0))
+        use_note = tk.Label(left, bg=BG2, fg=FG_DIM, anchor="w", font=(theme.FONT_FAMILY, 9))
+
+        def _use(kind=None):
+            kind = kind or use_var.get()
+            use_note.configure(text=_USE_NOTES[kind] + (" (CPU에서는 많이 느려요)" if cpu and kind == "final" else ""))
+        Segmented(left, [("초안용", "draft"), ("최종용", "final")], use_var, _use, on_hover=_use).pack(anchor="w", pady=(10, 6))
+        use_note.pack(fill="x")
+        _use()
 
         left, _ = self._settings_row(card, "≡", "자막 길이")
         self._length_picker(left, custom=f"직접 {self._transcribe_max_chars}자" if self._transcribe_length == "custom" else None)
@@ -415,7 +420,7 @@ class TranscribeMixin:
 
             self.after(0, lambda: _set("자막 줄 나누는 중...", 72 if with_diarize else 92))
             split_segs = transcript_post.build_lines(
-                segments, _max_chars, getattr(self, "_transcribe_period", False),
+                segments, _max_chars, self._transcribe_punct,
                 prompt_words=getattr(self, "_proper_nouns", None) if _hint else None)
             _fixed = self._apply_learned_fixes(split_segs)
 

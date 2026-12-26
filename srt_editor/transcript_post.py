@@ -7,7 +7,7 @@ import zlib
 
 MIN_DUR = 0.3       # 이보다 짧은 줄은 늘림 (초)
 DEFAULT_MAX_CHARS = 20   # 줄당 글자 수 기본값 (직접 만든 자막: 중앙값 10자, 90%가 19자 이하)
-LENGTH_CHARS = {"short": 10, "normal": 15, "long": 15}   # 자막 길이 선택 → 줄당 글자 수 (long은 나눈 뒤 이어 붙임)
+LENGTH_CHARS = {"short": 15, "long": 15}   # 자막 길이 선택 → 줄당 글자 수 (long은 나눈 뒤 이어 붙임)
 LONG_MIN, LONG_MAX, LONG_HARD = 24, 30, 34   # '길게' 한 줄의 글자 수: 이보다 짧거나 길면 벌점, 넘지 않는 선
 LONG_SEC, LONG_HARD_SEC = 5.5, 7.0   # '길게' 한 줄의 시간 (초)
 LONG_PAUSE = 1.2    # 이만큼 쉬면 '길게'도 이어 붙이지 않음 (초)
@@ -371,18 +371,38 @@ def split_at_pauses(seg, pause=None, min_chars=None):
     return _pieces(seg, pieces)
 
 
-_CASUAL_DROP = re.compile(r"[.,。，](?!\d)|(?<!\d)[.,。，]")   # 숫자 사이(3.5, 100,000)는 남김
-_QUOTES = re.compile(r"[\"“”‘’「」『』]")
+PUNCT_ALL = "?!,.…'"      # 고를 수 있는 문장부호 (…=말줄임표, '=따옴표)
+PUNCT_DEFAULT = "?!"
+_ELLIPSIS = re.compile(r"[.。]{2,}|…+")
+_PUNCT_DROP = {   # 안 살릴 때 지울 것 (숫자 사이 3.5·100,000과 I'm의 '는 남김)
+    "?": re.compile(r"[?？]"), "!": re.compile(r"[!！]"),
+    ",": re.compile(r"[,，](?!\d)|(?<!\d)[,，]"), ".": re.compile(r"[.。](?!\d)|(?<!\d)[.。]"),
+}
+_QUOTES = re.compile(r"[\"“”‘’「」『』]|(?<![A-Za-z])'|'(?![A-Za-z])")
 
 
-def finish_text(text, formal):
-    """formal: 쉼표·온점·따옴표를 살리고 문장 끝에 온점. 아니면 ?!~만 남김."""
-    text = text.strip()
-    if not text:
-        return text
-    if formal:
-        return text if text[-1] in "。.!?！？\"”’…~" else text + "."
-    return re.sub(r"\s{2,}", " ", _CASUAL_DROP.sub(" ", _QUOTES.sub("", text))).strip()
+def saved_punct(cfg):
+    """설정에 저장된 살릴 문장부호. 예전의 켬/끔 설정도 읽음."""
+    keep = cfg.get("transcribe_punct")
+    if isinstance(keep, str):
+        return "".join(c for c in PUNCT_ALL if c in keep)
+    return PUNCT_ALL if cfg.get("transcribe_period") else PUNCT_DEFAULT
+
+
+def finish_text(text, keep=PUNCT_DEFAULT):
+    """keep에 든 문장부호만 남김. 온점을 살리면 문장이 끝난 줄에 빠진 온점도 채움."""
+    text = _ELLIPSIS.sub("\0", text.strip())
+    for c, pat in _PUNCT_DROP.items():
+        if c not in keep:
+            text = pat.sub(" ", text)
+    if "'" not in keep:
+        text = _QUOTES.sub("", text)
+    text = re.sub(r"\s+([,.?!\0])", r"\1", text.replace("\0", "\0" if "…" in keep else " "))
+    text = re.sub(r"\s{2,}", " ", text).strip()
+    last = (text.split() or [""])[-1]
+    if "." in keep and (sentence_end_word(last) or last.endswith(("요", "죠"))) and text[-1] not in ".?!\0\"'”’":
+        text += "."
+    return text.replace("\0", "...")
 
 
 def drop_repeats(lines, keep=1, run=3):
@@ -439,7 +459,7 @@ def is_prompt_leak(text, words):
     return hits >= 3 and hits >= 0.8 * len(toks)
 
 
-def build_lines(segments, max_chars=DEFAULT_MAX_CHARS, add_period=False, prompt_words=None):
+def build_lines(segments, max_chars=DEFAULT_MAX_CHARS, keep=PUNCT_DEFAULT, prompt_words=None):
     """whisperx segments → 자막 줄 목록 [{start, end, text, speaker}]. prompt_words: Whisper에 넘긴 사전 단어."""
     words = set(prompt_words or ())
     lines = []
@@ -450,7 +470,7 @@ def build_lines(segments, max_chars=DEFAULT_MAX_CHARS, add_period=False, prompt_
         for piece in split_by_breath(seg, max_chars) if breath else split_at_pauses(seg):
             for l in split_segment(piece, max_chars):
                 l["stop"] = l["text"].rstrip("\"'”’ ").endswith((".", "?", "!", "…"))
-                l["text"] = finish_text(l["text"], add_period)
+                l["text"] = finish_text(l["text"], keep)
                 if l["text"] and not is_hallucination(l["text"]):
                     lines.append(l)
     lines = fix_timing(drop_repeats(lines))
@@ -465,7 +485,7 @@ def saved_length(cfg):
     if kind in LENGTH_CHARS or kind == "custom":
         return kind
     chars = cfg.get("transcribe_max_chars")
-    return "normal" if chars is None else {10: "short", 15: "normal"}.get(chars, "custom")
+    return "short" if chars in (None, 15) else "custom"
 
 
 def _join_cost(a, b):

@@ -29,7 +29,7 @@ from .ime import ImeCompositionOverlay
 from .app_icon import apply_icon, set_app_id
 from .media import MediaPlayer
 from .speech import _DEFAULT_ASR_MODE
-from .transcript_post import DEFAULT_MAX_CHARS, saved_length
+from .transcript_post import DEFAULT_MAX_CHARS, saved_length, saved_punct
 from .theme import (
     ACCENT,
     BG,
@@ -126,7 +126,7 @@ class SRTEditor(
         self._diarize_num_spk_val  = _cfg.get("num_speakers", 0)
         self._transcribe_max_chars  = _cfg.get("transcribe_max_chars", DEFAULT_MAX_CHARS)
         self._transcribe_length     = saved_length(_cfg)
-        self._transcribe_period     = _cfg.get("transcribe_period", False)
+        self._transcribe_punct      = saved_punct(_cfg)
         self._transcribe_language   = _cfg.get("transcribe_language", "ko")   # "ko" | "auto"
         self._diarize_mode_init    = _cfg.get("diarize_mode", _DEFAULT_ASR_MODE)
         self._diarize_device_init  = _cfg.get("diarize_device", "auto")

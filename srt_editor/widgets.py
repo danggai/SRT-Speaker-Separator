@@ -1098,11 +1098,14 @@ class Segmented(tk.Frame):
             if on_hover:
                 cv.bind("<Enter>", lambda e, v=value: on_hover(v))
                 cv.bind("<Leave>", lambda e: on_hover(None))
-            cv.sel = 1.0 if value == variable.get() else 0.0   # 선택 정도 (애니메이션용)
+            cv.sel = 1.0 if self._is_on(value) else 0.0   # 선택 정도 (애니메이션용)
             self._btns.append((cv, value, w, h))
         self._job = None
         _watch(self, variable, self._animate)
         self._draw()
+
+    def _is_on(self, value):
+        return self._var.get() == value
 
     def _select(self, value):
         self._var.set(value)
@@ -1112,8 +1115,7 @@ class Segmented(tk.Frame):
     def _animate(self):
         if self._job:
             self.after_cancel(self._job)
-        cur = self._var.get()
-        starts = [(cv, cv.sel, 1.0 if v == cur else 0.0) for cv, v, _, _ in self._btns]
+        starts = [(cv, cv.sel, 1.0 if self._is_on(v) else 0.0) for cv, v, _, _ in self._btns]
 
         def step(i=1):
             for cv, a, b in starts:
@@ -1129,6 +1131,17 @@ class Segmented(tk.Frame):
             outline = _mix(BG3, theme.ON_BORDER, t) if t > 0 else None
             cv.itemconfigure("bg", image=rounded_rect_image(w, h, theme.ON_RADIUS, fill, outline))
             cv.itemconfigure("label", fill=_mix(FG_DIM, theme.ON_FG, t))
+
+
+class ToggleChips(Segmented):
+    """각각 켜고 끄는 버튼 묶음. variable에는 켠 값(한 글자)들을 이어 붙인 문자열."""
+
+    def _is_on(self, value):
+        return value in self._var.get()
+
+    def _select(self, value):
+        cur = self._var.get()
+        super()._select(cur.replace(value, "") if value in cur else cur + value)
 
 
 class DarkScrollbar(tk.Canvas):

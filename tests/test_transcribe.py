@@ -210,12 +210,24 @@ def short_gaps_between_lines_are_filled():
 
 def period_option_adds_or_strips_whisper_period():
     T = _tp()
-    eq(T.finish_text("안녕하세요.", False), "안녕하세요")
-    eq(T.finish_text("진짜?", False), "진짜?")
-    eq(T.finish_text("안녕하세요", True), "안녕하세요.")
-    eq(T.finish_text("아, 그래서 \"진짜\"라고 했어요.", False), "아 그래서 진짜라고 했어요", "격식 끄면 쉼표·따옴표·온점 빼기")
-    eq(T.finish_text("3.5배, 100,000원...", False), "3.5배 100,000원", "숫자 안의 점·쉼표는 남김")
-    eq(T.finish_text("아, 그래서 \"진짜\"라고 했어", True), "아, 그래서 \"진짜\"라고 했어.", "격식 켜면 그대로 두고 온점")
+    every = T.PUNCT_ALL
+    eq(T.finish_text("안녕하세요."), "안녕하세요")
+    eq(T.finish_text("진짜?"), "진짜?")
+    eq(T.finish_text("안녕하세요", every), "안녕하세요.", "문장이 끝난 줄은 온점 채움")
+    eq(T.finish_text("오늘은 다 같이", every), "오늘은 다 같이", "말 중간에서 끊긴 줄에는 안 붙임")
+    eq(T.finish_text("아, 그래서 \"진짜\"라고 했어요."), "아 그래서 진짜라고 했어요", "기본은 ?!만")
+    eq(T.finish_text("3.5배, 100,000원..."), "3.5배 100,000원", "숫자 안의 점·쉼표는 남김")
+    s = "음... 그럼, '신작'부터 I'm 해볼까요? 좋아요! 시작합니다."
+    eq(T.finish_text(s, every), s)
+    for keep, want in ((",", "음 그럼, 신작부터 I'm 해볼까요 좋아요 시작합니다"),
+                       ("…", "음... 그럼 신작부터 I'm 해볼까요 좋아요 시작합니다"),
+                       (".", "음 그럼 신작부터 I'm 해볼까요 좋아요 시작합니다."),
+                       ("'", "음 그럼 '신작'부터 I'm 해볼까요 좋아요 시작합니다"),
+                       ("?", "음 그럼 신작부터 I'm 해볼까요? 좋아요 시작합니다"),
+                       ("", "음 그럼 신작부터 I'm 해볼까요 좋아요 시작합니다")):
+        eq(T.finish_text(s, keep), want, f"{keep!r}만 살림")
+    eq([T.saved_punct(c) for c in ({}, {"transcribe_period": True}, {"transcribe_period": True, "transcribe_punct": ",?"})],
+       ["?!", every, "?,"], "예전 켬/끔 설정도 이어받음")
 
 
 @test
@@ -473,9 +485,9 @@ def long_lines_hold_one_sentence():
     long = post.join_sentences([line("가나다라 마바사", i, i + 0.9) for i in range(40)])
     expect(all(len(l["text"]) <= post.LONG_HARD and l["end"] - l["start"] <= post.LONG_HARD_SEC for l in long), "너무 길어지지 않음")
     eq(" ".join(l["text"] for l in long), " ".join(["가나다라 마바사"] * 40), "빠지는 말 없음")
-    eq([post.saved_length(c) for c in ({}, {"transcribe_max_chars": 14}, {"transcribe_max_chars": 10},
+    eq([post.saved_length(c) for c in ({}, {"transcribe_max_chars": 14}, {"transcribe_max_chars": 15},
                                        {"transcribe_max_chars": 14, "transcribe_length": "long"})],
-       ["normal", "custom", "short", "long"], "예전에 정한 글자 수는 그대로")
+       ["short", "custom", "short", "long"], "예전에 정한 글자 수는 그대로")
 
 
 def _walk(w):
@@ -525,6 +537,19 @@ def subtitle_dialog_keeps_choices_and_shows_examples(app):
     more.event_generate("<ButtonRelease-1>", x=3, y=3)
     pump(0.3)
     eq([w.title() for w in toplevels()], ["설정"])
+    sw = app._settings_win
+    _seg_button(sw, "쉼표 ,").master._select(",")
+    _seg_button(sw, "느낌표 !").master._select("!")
+    pump(0.2)
+    eq((app._transcribe_punct, _load_config()["transcribe_punct"]), ("?,", "?,"), "문장부호는 하나씩 켜고 끔")
+    expect(any(w.winfo_class() == "Label" and w.cget("text") == "음 그럼, 신작부터 해볼까요? 좋아요 시작합니다" for w in _walk(sw)), "예시도 바뀜")
+    lang = _seg_button(sw, "자동 감지")
+    expect(not lang.winfo_viewable(), "인식 언어는 고급에 접혀 있음")
+    fold = [w for w in _walk(sw) if type(w).__name__ == "FlatButton" and w.itemcget("label", "text").startswith("고급") and w.winfo_viewable()]
+    eq(len(fold), 1)
+    fold[0].event_generate("<ButtonRelease-1>", x=3, y=3)
+    pump(0.3)
+    expect(lang.winfo_viewable(), "누르면 펼쳐짐")
     app._settings_win.tk.call(app._settings_win.protocol("WM_DELETE_WINDOW"))
     win = _dialog()
     start = next(w for w in _walk(win) if type(w).__name__ == "FlatButton" and w.itemcget("label", "text") == "생성 시작")

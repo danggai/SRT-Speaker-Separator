@@ -10,8 +10,8 @@ from ..srt_io import display_to_regex
 from ..theme import ACCENT, BG, BG2, BG3, BORDER, FG, FG_DIM, FG_HINT, FONT_MONO, _apply_dark_titlebar
 from ..version import APP_VERSION, fetch_latest_version
 from .options import OPTION_DEFAULTS
-from ..transcript_post import DEFAULT_MAX_CHARS, saved_length
-from ..widgets import (_watch, CheckBox, DarkScrollbar, PurpleSlider, Segmented, ToggleSwitch, flat_button,
+from ..transcript_post import DEFAULT_MAX_CHARS, PUNCT_DEFAULT, finish_text, saved_length, saved_punct
+from ..widgets import (_watch, CheckBox, DarkScrollbar, PurpleSlider, Segmented, ToggleChips, ToggleSwitch, flat_button,
                        rounded_rect_image, show_toast, slide)
 
 
@@ -131,6 +131,19 @@ class SettingsMixin:
         card.rows = 0
         return card
 
+    def _settings_more(self, parent):
+        """'고급' 버튼과 접어 둔 칸. 잘 안 쓰는 설정 카드를 이 칸 안에 만든다."""
+        holder, state = tk.Frame(parent, bg=BG), {"open": False}
+
+        def _toggle():
+            state["open"] = not state["open"]
+            btn.configure(text="고급  ▴" if state["open"] else "고급  ▾")
+            slide(holder, state["open"], fill="x")
+        btn = flat_button(parent, "고급  ▾", _toggle, bg=BG, fg=FG_DIM, hover=BG3,
+                          font=(theme.FONT_FAMILY, 9), padx=12, pady=6)
+        btn.pack(anchor="w", padx=26, pady=(14, 0))
+        return holder
+
     def _settings_row(self, card, icon, title, desc=None):
         """카드 안 설정 한 줄: 아이콘 | 제목·설명 | 컨트롤. (left, right) 반환."""
         if card.rows:
@@ -215,16 +228,14 @@ class SettingsMixin:
             cfg["show_key_hints"] = False
         elif section == "transcribe":
             self._transcribe_max_chars = DEFAULT_MAX_CHARS
-            self._transcribe_length = "normal"
+            self._transcribe_length = "short"
             self._transcribe_language = "ko"
-            self._transcribe_period = False
-            cfg.update(transcribe_max_chars=DEFAULT_MAX_CHARS, transcribe_length="normal", transcribe_language="ko",
-                       transcribe_period=False)
+            self._transcribe_punct = PUNCT_DEFAULT
+            cfg.update(transcribe_max_chars=DEFAULT_MAX_CHARS, transcribe_length="short", transcribe_language="ko",
+                       transcribe_punct=PUNCT_DEFAULT)
             self._reset_diarize_device(cfg)
-            for name, v in (("_transcribe_max_chars_var", DEFAULT_MAX_CHARS), ("_transcribe_period_var", False)):
-                var = getattr(self, name, None)
-                if var is not None:
-                    var.set(v)
+            if getattr(self, "_transcribe_max_chars_var", None) is not None:
+                self._transcribe_max_chars_var.set(DEFAULT_MAX_CHARS)
         elif section == "speaker":
             srt_io.g_display_pattern = srt_io.DEFAULT_DISPLAY_PATTERN
             srt_io.g_speaker_pattern = srt_io.DEFAULT_SPEAKER_PATTERN
@@ -399,12 +410,15 @@ class SettingsMixin:
             self._apply_key_hints(bool(var.get()))
             cfg = _load_config(); cfg["show_key_hints"] = bool(var.get()); _save_config(cfg)
         ToggleSwitch(right, var, _hints).pack()
+
+        more = self._settings_more(parent)
+        card = self._settings_card(more, "단축키 안내")
         _, right = self._settings_row(card, "⌨", "지금 쓸 수 있는 키", "화면 아래 한 줄로 표시")
         self._opt_toggle(right, "context_keys", self._update_ctx_keys)
         _, right = self._settings_row(card, "✦", "단축키 알림", "마우스로 한 동작에 단축키 알려 주기")
         self._opt_toggle(right, "key_tips")
 
-        card = self._settings_card(parent, "설정 파일")
+        card = self._settings_card(more, "설정 파일")
         _, right = self._settings_row(card, "⇅", "설정 내보내기 · 불러오기",
                                       "토큰·최근 파일은 빼고 저장")
         win = parent.winfo_toplevel()
@@ -485,7 +499,7 @@ class SettingsMixin:
         """내보내기·불러오기 대상 설정 키."""
         return set(OPTION_DEFAULTS) | {
             "show_key_hints", "speaker_colors", "proper_nouns", "proper_nouns_enabled", "learned_fixes",
-            "transcribe_max_chars", "transcribe_period",
+            "transcribe_max_chars", "transcribe_period", "transcribe_punct",
             "transcribe_length", "transcribe_language", "diarize_mode", "diarize_device",
             "diarize_sensitivity", "diarize_sens_scale", "diarize_spk_exact", "num_speakers",
             "volume"}
@@ -496,13 +510,10 @@ class SettingsMixin:
         self.__dict__.pop("_opt_cache", None)
         self._transcribe_max_chars = cfg.get("transcribe_max_chars", DEFAULT_MAX_CHARS)
         self._transcribe_length = saved_length(cfg)
-        self._transcribe_period = cfg.get("transcribe_period", False)
+        self._transcribe_punct = saved_punct(cfg)
         self._transcribe_language = cfg.get("transcribe_language", "ko")
-        for name, v in (("_transcribe_max_chars_var", self._transcribe_max_chars),
-                        ("_transcribe_period_var", self._transcribe_period)):
-            var = getattr(self, name, None)
-            if var is not None:
-                var.set(v)
+        if getattr(self, "_transcribe_max_chars_var", None) is not None:
+            self._transcribe_max_chars_var.set(self._transcribe_max_chars)
         self._diarize_num_spk_val = cfg.get("num_speakers", 0)
         self._diarize_mode_init = cfg.get("diarize_mode", self._diarize_mode_init)
         self._diarize_device_init = cfg.get("diarize_device", "auto")
@@ -537,11 +548,7 @@ class SettingsMixin:
                                       "재생 중이면 이어서 재생")
         self._opt_toggle(right, "advance_to_check")
 
-        card = self._settings_card(parent, "재생 · 이동")
-        _, right = self._settings_row(card, "↔", "←/→ 이동 간격", None)
-        self._opt_number(right, "seek_step", "초", 0.1, 60, is_float=True)
-        self._opt_number(right, "seek_step_shift", "초", 0.1, 300, is_float=True, label="Shift")
-        self._opt_number(right, "seek_step_ctrl", "초", 0.01, 10, is_float=True, label="Ctrl")
+        card = self._settings_card(parent, "재생")
         _, right = self._settings_row(card, "▸", "자막 클릭 시 재생 위치 이동",
                                       None)
         self._opt_toggle(right, "click_seek")
@@ -549,7 +556,14 @@ class SettingsMixin:
                                       "재생 줄이 화면 밖으로 나가면 넘김")
         self._opt_toggle(right, "follow_playback")
 
-        card = self._settings_card(parent, "자막 추가 · 타임라인")
+        more = self._settings_more(parent)
+        card = self._settings_card(more, "이동 간격")
+        _, right = self._settings_row(card, "↔", "←/→ 이동 간격", None)
+        self._opt_number(right, "seek_step", "초", 0.1, 60, is_float=True)
+        self._opt_number(right, "seek_step_shift", "초", 0.1, 300, is_float=True, label="Shift")
+        self._opt_number(right, "seek_step_ctrl", "초", 0.01, 10, is_float=True, label="Ctrl")
+
+        card = self._settings_card(more, "자막 추가 · 타임라인")
         _, right = self._settings_row(card, "+", "새 자막 기본 길이",
                                       "Ctrl+A·+ 자막으로 추가할 때")
         self._opt_number(right, "new_sub_len", "초", 0.5, 30, is_float=True)
@@ -567,9 +581,9 @@ class SettingsMixin:
     def _build_transcribe_settings_tab(self, parent):
         """자동 자막 설정."""
         self._settings_title(parent, "자동 자막", section="transcribe")
-        card = self._settings_card(parent, "인식")
+        card = self._settings_card(parent, "길이")
 
-        # 자막 길이: 짧게·보통·길게, 직접이면 아래 글자 수
+        # 자막 길이: 짧게·길게, 직접이면 아래 글자 수
         left, _ = self._settings_row(card, "≡", "자막 길이")
         length_var = self._length_picker(left, custom="직접")
         custom_box, custom_end = tk.Frame(card, bg=BG2), tk.Frame(card, bg=BG2)
@@ -626,40 +640,21 @@ class SettingsMixin:
         _chars_entry.bind("<Return>", _chars_entry_commit)
         _chars_entry.bind("<FocusOut>", _chars_entry_commit)
 
-        # 인식 언어
-        _, right = self._settings_row(card, "A", "인식 언어", None)
-        _lang_var = tk.StringVar(value=getattr(self, "_transcribe_language", "ko"))
-
-        def _save_lang():
-            self._transcribe_language = _lang_var.get()
-            cfg = _load_config(); cfg["transcribe_language"] = _lang_var.get(); _save_config(cfg)
-        Segmented(right, [("한국어", "ko"), ("자동 감지", "auto")], _lang_var, _save_lang).pack()
-
-        _, right = self._settings_row(card, "◎", "처리 장치", "화자 분석에도 적용 · 오류가 나면 CPU로")
-        dev_var = tk.StringVar(value=getattr(self, "_diarize_device_init", "auto"))
-
-        def _save_dev():
-            self._diarize_device_init = dev_var.get()
-            if getattr(self, "_diarize_device_var", None) is not None:
-                try:
-                    self._diarize_device_var.set(dev_var.get())
-                except tk.TclError:
-                    pass
-            cfg = _load_config(); cfg["diarize_device"] = dev_var.get(); _save_config(cfg)
-        Segmented(right, [("GPU 우선", "auto"), ("CPU", "cpu")], dev_var, _save_dev).pack()
-
         card = self._settings_card(parent, "다듬기")
-        # 문장부호 (격식체)
-        _, right = self._settings_row(card, ".", "문장부호 살리기", "쉼표·온점·따옴표 (끄면 ?!만)")
-        if not hasattr(self, "_transcribe_period_var"):
-            self._transcribe_period_var = tk.BooleanVar(
-                value=getattr(self, "_transcribe_period", False))
+        left, _ = self._settings_row(card, ".", "살릴 문장부호")
+        punct_var = tk.StringVar(value=self._transcribe_punct)
+        sample = tk.Label(left, bg=BG3, fg=FG, anchor="w", padx=12, pady=7, font=(theme.FONT_FAMILY, 10))
 
-        def _save_period():
-            v = self._transcribe_period_var.get()
-            self._transcribe_period = v
-            cfg = _load_config(); cfg["transcribe_period"] = v; _save_config(cfg)
-        ToggleSwitch(right, self._transcribe_period_var, _save_period).pack()
+        def _punct(save=True):
+            sample.configure(text=finish_text("음... 그럼, '신작'부터 해볼까요? 좋아요! 시작합니다.", punct_var.get()))
+            if save:
+                self._transcribe_punct = punct_var.get()
+                cfg = _load_config(); cfg["transcribe_punct"] = punct_var.get(); _save_config(cfg)
+        for chips in ([("물음표 ?", "?"), ("느낌표 !", "!"), ("쉼표 ,", ",")],
+                      [("온점 .", "."), ("말줄임표 ...", "…"), ("따옴표 ' \"", "'")]):
+            ToggleChips(left, chips, punct_var, _punct).pack(anchor="w", pady=(8, 0))
+        sample.pack(fill="x", pady=(10, 0))
+        _punct(False)
 
         # 고유명사 사전
         self._ensure_proper_nouns_init()
@@ -695,6 +690,29 @@ class SettingsMixin:
             _save_config(cfg)
             _refresh_lf()
         _refresh_lf()
+
+        card = self._settings_card(self._settings_more(parent), "인식 방식")
+        # 인식 언어
+        _, right = self._settings_row(card, "A", "인식 언어", None)
+        _lang_var = tk.StringVar(value=getattr(self, "_transcribe_language", "ko"))
+
+        def _save_lang():
+            self._transcribe_language = _lang_var.get()
+            cfg = _load_config(); cfg["transcribe_language"] = _lang_var.get(); _save_config(cfg)
+        Segmented(right, [("한국어", "ko"), ("자동 감지", "auto")], _lang_var, _save_lang).pack()
+
+        _, right = self._settings_row(card, "◎", "처리 장치", "화자 분석에도 적용 · 오류가 나면 CPU로")
+        dev_var = tk.StringVar(value=getattr(self, "_diarize_device_init", "auto"))
+
+        def _save_dev():
+            self._diarize_device_init = dev_var.get()
+            if getattr(self, "_diarize_device_var", None) is not None:
+                try:
+                    self._diarize_device_var.set(dev_var.get())
+                except tk.TclError:
+                    pass
+            cfg = _load_config(); cfg["diarize_device"] = dev_var.get(); _save_config(cfg)
+        Segmented(right, [("GPU 우선", "auto"), ("CPU", "cpu")], dev_var, _save_dev).pack()
 
     # ── 섹션: 화자 ────────────────────────────
     def _build_speaker_section(self, parent):
