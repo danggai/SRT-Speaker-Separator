@@ -449,69 +449,102 @@ def whisper_repeat_loops_are_found_and_retried():
 
 @test
 def line_building():
-    steps(lines_break_where_breath_is_and_stay_joined_when_voice_continues,
+    steps(long_lines_hold_one_sentence, lines_break_where_breath_is_and_stay_joined_when_voice_continues,
           lines_follow_habits_learned_from_edited_subtitles,
           breath_is_measured_from_long_last_syllable_and_silence,
           made_up_credit_line_is_removed_but_real_words_stay,
           missed_speech_gaps_are_found_heard_again_and_inserted, split_uses_word_times_and_interpolates_missing_ones, char_split_leaves_no_short_tail_and_balances_lines, short_segment_splits_at_pause_or_sentence_end_but_keeps_tiny_pieces, hallucinations_and_repeats_are_removed, timing_fix_removes_overlap_and_stretches_tiny_lines, short_gaps_between_lines_are_filled, period_option_adds_or_strips_whisper_period, whisper_repeat_loops_are_found_and_retried, learned_fixes_need_two_same_fixes_and_skip_kept_words, numbers_and_acronyms_read_aloud_for_alignment)
 
 
+def long_lines_hold_one_sentence():
+    post = _tp()
+
+    def line(text, start, end, **kw):
+        return dict({"start": start, "end": end, "said": end, "text": text, "speaker": "", "stop": False, "gaps": []}, **kw)
+    got = post.join_sentences([line("그 레벨 대에", 0, 1), line("할 수 있는 거를", 1.1, 2), line("왕창 즐겨 놨구나", 2.1, 3.2),
+                               line("그래서 저도", 3.6, 4.4), line("한번 해보려고", 4.5, 5.3), line("준비를 했습니다", 5.4, 6.5, gaps=[6.0])])
+    eq([l["text"] for l in got], ["그 레벨 대에 할 수 있는 거를 왕창 즐겨 놨구나", "그래서 저도 한번 해보려고 준비를 했습니다"])
+    eq((got[0]["start"], got[0]["end"], got[1]["gaps"]), (0, 3.2, [4.45, 5.35, 6.0]))
+    two = [line("네 맞아요", 0, 1, speaker="화자 1", conf=0.9), line("진짜로요", 1.1, 2, speaker="화자 1", conf=0.2),
+           line("아니에요", 2.1, 3, speaker="화자 2", conf=0.8), line("한참 뒤에", 5, 6, speaker="화자 2", conf=0.7)]
+    got = post.join_sentences(two)
+    eq([(l["text"], l["conf"]) for l in got], [("네 맞아요 진짜로요", 0.2), ("아니에요", 0.8), ("한참 뒤에", 0.7)], "화자·긴 쉼은 안 넘음")
+    eq(post.join_sentences([]), [])
+    long = post.join_sentences([line("가나다라 마바사", i, i + 0.9) for i in range(40)])
+    expect(all(len(l["text"]) <= post.LONG_HARD and l["end"] - l["start"] <= post.LONG_HARD_SEC for l in long), "너무 길어지지 않음")
+    eq(" ".join(l["text"] for l in long), " ".join(["가나다라 마바사"] * 40), "빠지는 말 없음")
+    eq([post.saved_length(c) for c in ({}, {"transcribe_max_chars": 14}, {"transcribe_max_chars": 10},
+                                       {"transcribe_max_chars": 14, "transcribe_length": "long"})],
+       ["normal", "custom", "short", "long"], "예전에 정한 글자 수는 그대로")
+
+
+def _walk(w):
+    for c in w.winfo_children():
+        yield c
+        yield from _walk(c)
+
+
+def _dialog():
+    from harness import pump, toplevels
+    pump(0.3)
+    return [w for w in toplevels() if w.title() == "자막 자동 생성"][-1]
+
+
+def _seg_button(win, label):
+    return next(w for w in _walk(win) if w.winfo_class() == "Canvas" and w.find_withtag("label")
+                and w.itemcget("label", "text") == label)
+
+
 @test
-def max_chars_survives_restart_and_shows_on_drop(app):
+def subtitle_dialog_keeps_choices_and_shows_examples(app):
     from harness import new_app, pump, toplevels
     from srt_editor.config import _load_config, _save_config
-
-    def dialog_chars(a, drag_to=None):
-        a._ask_auto_transcribe(os.path.join(fresh_dir(), "새영상.mp3"))
-        pump(0.3)
-        win = [w for w in toplevels() if w.title() == "자막 자동 생성"][-1]
-        found = []
-
-        def walk(x):
-            for c in x.winfo_children():
-                if type(c).__name__ == "PurpleSlider":
-                    found.append(c)
-                walk(c)
-        walk(win)
-        val = found[0]._value
-        if drag_to:
-            sl = found[0]
-            sl.event_generate("<Button-1>", x=2, y=sl.winfo_height() // 2)
-            for k in range(1, 6):
-                x = int(sl.winfo_width() * (drag_to - sl.from_) / (sl.to - sl.from_) * k / 5)
-                sl.event_generate("<B1-Motion>", x=x, y=sl.winfo_height() // 2)
-            sl.event_generate("<ButtonRelease-1>", x=x, y=sl.winfo_height() // 2)
-            pump(0.2)
-        win.destroy()
-        return val
+    media = os.path.join(fresh_dir(), "새영상.mp3")
     cfg = _load_config(); cfg["transcribe_max_chars"] = 17; _save_config(cfg)
     app = new_app()
-    eq(dialog_chars(app, drag_to=30), 17, "켜자마자 새 파일을 넣어도 저장된 글자 수")
-    v = app._transcribe_max_chars
-    expect(v != 17, f"슬라이더로 바꿈 ({v})")
-    app = new_app()
-    eq((app._transcribe_max_chars, dialog_chars(app)), (v, v), "바꾼 값도 다시 켜면 그대로")
+    app._ask_auto_transcribe(media)
+    win = _dialog()
+    _seg_button(win, "직접 17자")
+    eq(app._line_length(), (17, False), "예전에 정한 글자 수 유지")
 
-    # 숫자 칸에 쓰고 Enter 없이 바로 생성 시작
-    import tkinter as tk
-    app._auto_transcribe = lambda *a, **k: None
-    app._ask_auto_transcribe(os.path.join(fresh_dir(), "새영상2.mp3"))
+    def shown():
+        cv = next(w for w in _walk(win) if w.winfo_class() == "Canvas" and str(w.cget("height")) == "84")
+        return [cv.itemcget(i, "text") for i in cv.find_all()]
+    before = shown()
+    _seg_button(win, "길게").event_generate("<Enter>")
+    expect("오늘은 다 같이 모여서 신작 게임을 해볼 건데요" in shown(), "올리면 예시가 바뀜")
+    _seg_button(win, "길게").event_generate("<Leave>")
+    eq(shown(), before, "벗어나면 고른 것으로")
+    eq(app._transcribe_length, "custom", "올리기만 해서는 안 바뀜")
+    _seg_button(win, "길게").master._select("long")
+    _seg_button(win, "초안용").master._select("draft")
+    calls = []
+    app._auto_transcribe = lambda p, **k: calls.append((p, k["with_diarize"]))
+    # 세부 설정을 닫으면 고른 그대로 돌아옴
+    more = next(w for w in _walk(win) if type(w).__name__ == "FlatButton" and w.itemcget("label", "text") == "세부 설정")
+    more.event_generate("<ButtonRelease-1>", x=3, y=3)
     pump(0.3)
-    win = [w for w in toplevels() if w.title() == "자막 자동 생성"][-1]
-    ws = []
-
-    def walk(x):
-        for c in x.winfo_children():
-            ws.append(c)
-            walk(c)
-    walk(win)
-    ent = next(w for w in ws if isinstance(w, tk.Entry) and w.get() == str(v))
-    ent.delete(0, "end")
-    ent.insert(0, "14")
-    btn = next(w for w in ws if type(w).__name__ == "FlatButton" and w.itemcget("label", "text") == "생성 시작")
-    btn.event_generate("<ButtonRelease-1>", x=3, y=3)
+    eq([w.title() for w in toplevels()], ["설정"])
+    app._settings_win.tk.call(app._settings_win.protocol("WM_DELETE_WINDOW"))
+    win = _dialog()
+    start = next(w for w in _walk(win) if type(w).__name__ == "FlatButton" and w.itemcget("label", "text") == "생성 시작")
+    start.event_generate("<ButtonRelease-1>", x=3, y=3)
     pump(0.2)
-    eq((app._transcribe_max_chars, _load_config().get("transcribe_max_chars")), (14, 14), "입력만 하고 시작해도 반영·저장")
+    eq(calls, [(media, False)])
+    cfg = _load_config()
+    eq((cfg["diarize_mode"], cfg["transcribe_length"], cfg["transcribe_max_chars"]), ("balanced", "long", 17))
+    app = new_app()
+    eq((app._line_length(), app._diarize_mode_init), ((15, True), "balanced"), "다시 켜도 그대로")
+
+    # 길게로 실제 생성: 화자가 다르면 안 이어짐
+    p = load_sample(app, n=2, with_wav=True)
+    segs = [{"start": 0.2, "end": 1.4, "text": "오늘은 다 같이"}, {"start": 1.5, "end": 2.6, "text": "게임을 해볼 건데요"},
+            {"start": 2.7, "end": 3.5, "text": "좋습니다"}]
+    app._run_ai_job = lambda job, on_event=None, cancelled=None: (
+        {"segments": segs} if job["type"] == "transcribe" else {"labels": [0, 0, 1], "conf": [0.9, 0.8, 0.7]})
+    app._auto_transcribe(str(p["wav"]), with_diarize=True, hf_token="x")
+    wait_until(lambda: app.subtitles and app.subtitles[-1]["text"] == "좋습니다", 10)
+    eq([(s["speaker"], s["text"]) for s in app.subtitles], [("화자 1", "오늘은 다 같이 게임을 해볼 건데요"), ("화자 2", "좋습니다")])
 
 
 @test

@@ -343,18 +343,28 @@ def job_transcribe(job):
     wname = speech._ASR_MODES.get(mode, speech._ASR_MODES[speech._DEFAULT_ASR_MODE])[0]
     _fetch(model_download.whisper_repo(wname), "음성 인식 모델", model_download.WHISPER_PATTERNS, 3, 14, "model")
     status(f"Whisper 모델 불러오는 중... ({device})", "model", 14)
-    model, wname = speech._load_asr_model(whisperx, mode, device, language=lang, asr_hint=job.get("asr_hint") or None)
+    def load():
+        return speech._load_asr_model(whisperx, mode, device, language=lang, asr_hint=job.get("asr_hint") or None)
+    model, wname = load()
     audio = _load_audio(job["media"], 15, 20)
     status(f"음성 인식 중... ({device} / {wname})", "asr", 20)
-    if device == "cuda":
-        bidx = max(0, min(int(job.get("batch", 3)), len(speech._DIARIZE_BATCH_MAP) - 1))
-        batch_size = speech._DIARIZE_BATCH_MAP[bidx]
-    else:
-        batch_size = 1
-    result = model.transcribe(audio, batch_size=batch_size, language=lang,
-                              progress_callback=_stage_progress(f"음성 인식 중 ({device} / {wname})", "asr", 20, 60))
-    result["segments"] = _retry_loops(model, audio, result["segments"], batch_size, lang)
+    box = [model]
     del model
+
+    def recognize(batch):
+        if box[0] is None:
+            box[0] = load()[0]
+        return box[0].transcribe(audio, batch_size=batch, language=lang,
+                                 progress_callback=_stage_progress(f"음성 인식 중 ({device} / {wname})", "asr", 20, 60))
+
+    def shrink(batch):
+        box[0] = None
+        _free(device)
+        status("GPU 메모리가 모자라 나눠서 다시 인식 중...", "asr", 20)
+    result, batch_size = speech.run_with_smaller_batch(
+        recognize, speech._GPU_BATCHES if device == "cuda" else (1,), shrink)
+    result["segments"] = _retry_loops(box[0], audio, result["segments"], batch_size, lang)
+    box.clear()
     _free(device)
     status("타임스탬프 정렬 중...", "align", 60)
     segs = _align_mms(result["segments"], audio, device, _stage_progress("타임스탬프 정렬 중", "align", 64, 99))

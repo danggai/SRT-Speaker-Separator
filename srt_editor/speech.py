@@ -12,9 +12,8 @@ def _friendly_transcribe_error(err_text: str) -> str:
         return ("GPU 메모리가 부족합니다 (CUDA out of memory).\n\n"
                 "다음을 시도해 보세요:\n"
                 "  • 다른 GPU 사용 프로그램(게임, 다른 AI 도구 등)을 끄고 재시도\n"
-                "  • 설정 → 화자 분석 탭에서 처리 장치를 CPU로 변경\n"
-                "  • 배치 크기를 더 낮은 값으로 변경\n"
-                "  • 화자 분리 모드를 '빠름'으로 변경(더 작은 모델 사용)\n\n"
+                "  • 설정 → 자동 자막에서 처리 장치를 CPU로 변경\n"
+                "  • 자동 자막을 '초안용'으로 만들기(더 작은 모델 사용)\n\n"
                 f"(원본 오류: {err_text[:200]})")
     if "cudnn" in low or "cublas" in low or "cuda error" in low:
         return ("GPU(CUDA) 드라이버/라이브러리 오류가 발생했습니다.\n\n"
@@ -43,7 +42,19 @@ _ASR_MODES = {
 }
 _DEFAULT_ASR_MODE = "best"   # 평가: '정확'과 오류율·속도는 같고 놓친 줄은 더 적음
 _CPU_RECOMMENDED_ASR_MODE = "balanced"
-_DIARIZE_BATCH_MAP = [2, 4, 8, 16, 32]
+_GPU_BATCHES = (16, 8, 4, 2, 1)   # 한 번에 처리하는 양: 권장값부터, GPU 메모리가 모자라면 다음 값으로
+
+
+def run_with_smaller_batch(run, batches, on_shrink=None):
+    """run(batch)를 하되 메모리가 모자라면 더 작은 batch로 다시. (결과, 성공한 batch) 반환."""
+    for i, b in enumerate(batches):
+        try:
+            return run(b), b
+        except Exception as e:   # noqa: BLE001
+            if "out of memory" not in str(e).lower() or i == len(batches) - 1:
+                raise
+        if on_shrink:   # except 밖에서 불러야 실패한 작업의 메모리가 풀림
+            on_shrink(batches[i + 1])
 
 
 def _load_asr_model(whisperx, mode, device, language=None, asr_hint=None):

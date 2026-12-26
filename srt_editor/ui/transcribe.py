@@ -8,9 +8,20 @@ from ..ai_runtime import AIMissing
 from ..config import _add_recent_token, _load_config, _save_config
 from ..srt_io import format_srt_time
 from ..speech import _DEFAULT_ASR_MODE, _friendly_transcribe_error
-from ..theme import ACCENT, BG, BG2, BG3, BORDER, FG, FG_DIM, FG_HINT, _apply_dark_titlebar
-from ..widgets import (DarkScrollbar, DimOverlay, PurpleSlider, Segmented, ToggleSwitch, _gradient_bar_rows,
+from ..theme import ACCENT, BG, BG2, BG3, BORDER, FG, FG_DIM, FG_HINT
+from ..widgets import (DarkScrollbar, DimOverlay, Segmented, ToggleSwitch, _gradient_bar_rows,
                        _watch, flat_button, present_dialog, show_toast, slide)
+
+
+_USE_MODES = {"draft": "balanced", "final": "best"}   # 용도 → 인식 모드
+_DRAFT_MODES = ("fast", "balanced")
+# 자막 길이 예시: 같은 말을 (어울리는 영상, [(자막, 시간)])
+_LENGTH_SAMPLES = {
+    "short": ("빠른 예능 · 쇼츠", [("오늘은", "1초"), ("다 같이 모여서", "1초"), ("신작 게임을 해볼 건데요", "2초")]),
+    "normal": ("토크 · 일반 편집", [("오늘은 다 같이 모여서", "2초"), ("신작 게임을 해볼 건데요", "2초")]),
+    "long": ("팟캐스트 · 다큐 (한 문장씩)", [("오늘은 다 같이 모여서 신작 게임을 해볼 건데요", "4초")]),
+    "custom": ("한 줄 최대 글자 수를 직접 정해요", [("오늘은 다 같이 모여서", ""), ("신작 게임을 해볼 건데요", "")]),
+}
 
 
 class TranscribeMixin:
@@ -122,13 +133,50 @@ class TranscribeMixin:
                 return
         self._ask_auto_transcribe(self.media_path, replacing=bool(self.subtitles))
 
-    def _ask_auto_transcribe(self, media_path, replacing=False, batch=None, skipped=0):
+    def _length_picker(self, parent, custom=None):
+        """자막 길이 고르기 + 마우스를 올린 길이의 예시 (자막 생성·설정 창 공용).
+        custom: 직접 정하기 버튼 글자. 고른 값 StringVar 반환."""
+        var = tk.StringVar(value=self._transcribe_length)
+
+        def _save():
+            self._transcribe_length = var.get()
+            cfg = _load_config(); cfg["transcribe_length"] = var.get(); _save_config(cfg)
+            _show(None)
+        options = [("짧게", "short"), ("보통", "normal"), ("길게", "long")]
+        if custom:
+            options.append((custom, "custom"))
+        width = 400
+        note = tk.Label(parent, bg=BG2, fg=FG_DIM, anchor="w", font=(theme.FONT_FAMILY, 9))
+        view = tk.Canvas(parent, width=width, height=84, bg="#0E0E12", highlightthickness=1, highlightbackground=BORDER)
+
+        def _show(kind):
+            kind = kind or var.get()
+            text, lines = _LENGTH_SAMPLES[kind]
+            note.configure(text=text)
+            view.delete("all")
+            top = 43 - 12 * (len(lines) - 1)
+            for k, (line, sec) in enumerate(lines):
+                y = top + 24 * k
+                view.create_text(width // 2 - 14, y, text=line, fill="white", font=(theme.FONT_FAMILY, 10, "bold"))
+                view.create_text(width - 12, y, text=sec, anchor="e", fill=FG_HINT, font=(theme.FONT_FAMILY, 8))
+        Segmented(parent, options, var, _save, on_hover=_show).pack(anchor="w", pady=(10, 6))
+        note.pack(fill="x")
+        view.pack(anchor="w", pady=(6, 0))
+        _show(None)
+        return var
+
+    def _line_length(self):
+        """(줄당 최대 글자 수, 문장 단위로 이어 붙일지)."""
+        kind = getattr(self, "_transcribe_length", "normal")
+        return transcript_post.LENGTH_CHARS.get(kind, self._transcribe_max_chars), kind == "long"
+
+    def _ask_auto_transcribe(self, media_path, replacing=False, batch=None, skipped=0, diarize=False):
         """자막 자동 생성 여부 및 방식 선택 창 (설정창과 같은 카드 스타일). batch: 차례로 만들 파일들."""
         win = tk.Toplevel(self)
         win.withdraw()
         win.title("자막 자동 생성")
         win.configure(bg=BG)
-        win.geometry("580x700")
+        win.geometry("580x590")
         win.minsize(500, 460)
         win.transient(self)
         outer, inner, footer = self._make_scrollable(win, with_footer=True)
@@ -141,119 +189,67 @@ class TranscribeMixin:
                 "음성을 인식해 자막을 새로 만들어요." if replacing else "같은 이름의 SRT 파일이 없어요. 자동으로 만들까요?")
         self._settings_title(inner, "자막 자동 생성", head)
 
-        mode_var = tk.StringVar(value="text")
-        card = self._settings_card(inner, "생성 방식")
-        left, _ = self._settings_row(card, "▶", "어떻게 만들까요",
-                                     "화자 분리까지 하면 화자도 자동으로 나눠요 (HuggingFace 토큰 필요)")
-        Segmented(left, [("텍스트만 (빠름)", "text"), ("화자 분리까지 (느림)", "diarize")],
-                  mode_var).pack(anchor="w", pady=(10, 0))
-
-        # 화자 분리 설정 (방식이 '화자 분리까지'일 때만 보임)
-        diar_holder = tk.Frame(inner, bg=BG)
-        diar_anchor = tk.Frame(inner, bg=BG)
-        diar_anchor.pack()
-        hf_tok_var = tk.StringVar(value=getattr(self, "_hf_token", "") or _load_config().get("hf_token", ""))
-        card = self._settings_card(diar_holder, "화자 분리")
-        left, _ = self._settings_row(card, "K", "HuggingFace 토큰", "화자 분리 모델을 내려받을 때 필요해요")
-        self._hf_token_row(left, hf_tok_var).pack(fill="x", pady=(8, 0))
-        self._speaker_count_rows(card)
-
-        def _on_mode_change():
-            slide(diar_holder, mode_var.get() == "diarize", fill="x", before=diar_anchor)
-        _watch(diar_holder, mode_var, _on_mode_change)
-
-        # ── 자막 설정 ────────────────────────────────────────
-        card = self._settings_card(inner, "자막 설정")
-        if not hasattr(self, "_transcribe_max_chars_var"):
-            self._transcribe_max_chars_var = tk.IntVar(value=getattr(self, "_transcribe_max_chars", transcript_post.DEFAULT_MAX_CHARS))
-        _CS_MIN, _CS_MAX = 10, 50
-        left, right = self._settings_row(card, "가", "문장 당 글자 수", "한 자막에 들어갈 최대 글자 수")
-        cs_text = tk.StringVar(value=str(self._transcribe_max_chars_var.get()))
-        tk.Label(right, text="자", bg=BG2, fg=FG_DIM, font=(theme.FONT_FAMILY, 9)).pack(side="right", padx=(4, 0))
-        cs_entry = tk.Entry(right, textvariable=cs_text, width=4, bg=BG3, fg=FG, insertbackground=FG,
-                            justify="center", relief="flat", highlightthickness=1,
-                            highlightbackground=BORDER, highlightcolor=ACCENT,
-                            font=(theme.FONT_FAMILY, 10))
-        cs_entry.pack(side="right", ipady=3)
-
-        def _cs_save():
-            try:
-                v = int(self._transcribe_max_chars_var.get())
-                self._transcribe_max_chars = v
-                cs_text.set(str(v))
-                cfg = _load_config(); cfg["transcribe_max_chars"] = v; _save_config(cfg)
-            except Exception:
-                pass
-        _cs_save()
-
-        def _cs_slider_cmd(v):
-            self._transcribe_max_chars_var.set(int(v))
-            _cs_save()
-        cs_slider = PurpleSlider(left, from_=_CS_MIN, to=_CS_MAX, value=self._transcribe_max_chars_var.get(),
-                                 width=340, command=_cs_slider_cmd, bg=BG2)
-        cs_slider.pack(anchor="w", pady=(8, 0))
-
-        def _cs_entry_commit(*_):
-            try:
-                v = int(cs_text.get())
-            except Exception:
-                v = self._transcribe_max_chars_var.get()
-            v = max(_CS_MIN, min(_CS_MAX, v))
-            self._transcribe_max_chars_var.set(v)
-            cs_slider.set(v, fire=False)
-            _cs_save()
-        cs_entry.bind("<Return>", _cs_entry_commit)
-        cs_entry.bind("<FocusOut>", _cs_entry_commit)
-
-        if not hasattr(self, "_diarize_device_var"):
-            self._diarize_device_var = tk.StringVar(value=getattr(self, "_diarize_device_init", "auto"))
-        _, right = self._settings_row(card, "◉", "처리 장치", "GPU 우선: CUDA 가능하면 GPU, 아니면 CPU로 자동 전환")
-        Segmented(right, [("GPU 우선", "auto"), ("CPU", "cpu")], self._diarize_device_var).pack()
-
         if not hasattr(self, "_diarize_mode_var"):
             self._diarize_mode_var = tk.StringVar(value=getattr(self, "_diarize_mode_init", _DEFAULT_ASR_MODE))
-        left, _ = self._settings_row(card, "◆", "인식 모드", "텍스트만·화자 분리 모두에 적용돼요")
-        Segmented(left, [("빠름", "fast"), ("균형", "balanced"), ("정확", "accurate"), ("최고 정확", "best")],
-                  self._diarize_mode_var).pack(anchor="w", pady=(10, 0))
-        mode_hint = tk.Label(left, bg=BG2, fg=FG_HINT, font=(theme.FONT_FAMILY, 9), anchor="w")
-        mode_hint.pack(fill="x", pady=(6, 0))
+        if not hasattr(self, "_diarize_device_var"):
+            self._diarize_device_var = tk.StringVar(value=getattr(self, "_diarize_device_init", "auto"))
+        cpu = self._diarize_device_var.get() == "cpu"
 
-        def _mode_hint_upd():
-            mode_hint.configure(text="CPU에서는 '균형' 권장 ('정확'·'최고 정확'은 매우 느릴 수 있어요)"
-                                if self._diarize_device_var.get() == "cpu"
-                                else "GPU에서는 '최고 정확' 권장 (짧은 추임새까지 잡아요)")
-        _watch(mode_hint, self._diarize_device_var, _mode_hint_upd)
-        _mode_hint_upd()
+        card = self._settings_card(inner)
+        left, right = self._settings_row(card, "◆", "용도", "초안용은 빨리 훑어볼 때, 최종용은 편집에 쓸 때"
+                                         + (" (CPU에서는 최종용이 많이 느려요)" if cpu else ""))
+        use_var = tk.StringVar(value="draft" if self._diarize_mode_var.get() in _DRAFT_MODES else "final")
+        Segmented(left, [("초안용", "draft"), ("최종용", "final")], use_var).pack(anchor="w", pady=(10, 0))
 
-        lang_var = tk.StringVar(value=getattr(self, "_transcribe_language", "ko"))
+        left, _ = self._settings_row(card, "≡", "자막 길이")
+        self._length_picker(left, custom=f"직접 {self._transcribe_max_chars}자" if self._transcribe_length == "custom" else None)
 
-        def _save_lang():
-            self._transcribe_language = lang_var.get()
-            cfg = _load_config(); cfg["transcribe_language"] = lang_var.get(); _save_config(cfg)
-        _, right = self._settings_row(card, "A", "인식 언어")
-        Segmented(right, [("한국어 고정 (권장)", "ko"), ("자동 감지", "auto")], lang_var, _save_lang).pack()
+        _, right = self._settings_row(card, "☺", "화자도 나누기", "여러 명이 나올 때 (더 걸려요)")
+        diar_var = tk.BooleanVar(value=diarize)
+        ToggleSwitch(right, diar_var).pack()
 
-        if not hasattr(self, "_transcribe_period_var"):
-            self._transcribe_period_var = tk.BooleanVar(value=getattr(self, "_transcribe_period", False))
+        # 화자 설정 (켰을 때만 보임)
+        diar_holder, diar_anchor = tk.Frame(inner, bg=BG), tk.Frame(inner, bg=BG)
+        diar_anchor.pack()
+        saved_token = getattr(self, "_hf_token", "") or _load_config().get("hf_token", "")
+        hf_tok_var = tk.StringVar(value=saved_token)
+        card = self._settings_card(diar_holder)
+        if not saved_token:
+            left, _ = self._settings_row(card, "K", "HuggingFace 토큰", "처음 한 번만 넣으면 돼요")
+            self._hf_token_row(left, hf_tok_var).pack(fill="x", pady=(8, 0))
+        self._speaker_count_rows(card)
 
-        def _save_period():
-            self._transcribe_period = self._transcribe_period_var.get()
-            cfg = _load_config(); cfg["transcribe_period"] = self._transcribe_period; _save_config(cfg)
-        _, right = self._settings_row(card, ".", "문장부호 살리기", "쉼표·온점·따옴표 (끄면 ?!만)")
-        ToggleSwitch(right, self._transcribe_period_var, _save_period).pack()
+        def _on_diar(animate=True):
+            slide(diar_holder, diar_var.get(), animate=animate, fill="x", before=diar_anchor)
+        _watch(diar_holder, diar_var, _on_diar)
+        _on_diar(False)
+
+        def _more():
+            """설정 → 자동 자막을 열고, 닫으면 이 창으로 돌아옴."""
+            keep = diar_var.get()
+            self._diarize_mode_var.set(_USE_MODES[use_var.get()])
+            win.destroy()
+            self._open_settings(2)
+            settings = self._settings_win
+
+            def _back(e):
+                if e.widget is settings:
+                    self.after(10, lambda: self._ask_auto_transcribe(media_path, replacing, batch, skipped, keep))
+            settings.bind("<Destroy>", _back, add="+")
 
         def _start():
-            _cs_entry_commit()   # Enter 없이 바로 눌러도 입력한 글자 수 반영
             hf_tok = hf_tok_var.get().strip()
-            if mode_var.get() == "diarize" and not hf_tok:
+            with_diarize = diar_var.get()
+            if with_diarize and not hf_tok:
                 messagebox.showwarning("자막 생성", "HuggingFace 토큰을 입력해 주세요.", parent=win)
                 return
+            self._diarize_mode_var.set(_USE_MODES[use_var.get()])
+            self._diarize_mode_init = self._diarize_mode_var.get()
             _cfg = _load_config()
             if hf_tok:
                 self._hf_token = hf_tok
                 _cfg["hf_token"] = hf_tok
                 _add_recent_token(_cfg, hf_tok)
-            # 화자 수·모드·민감도 저장
             _num, _exact = self._get_diarize_spk_settings()
             _cfg["num_speakers"]        = _num
             _cfg["diarize_spk_exact"]   = _exact
@@ -263,11 +259,12 @@ class TranscribeMixin:
             _cfg["diarize_sens_scale"]  = 2
             _save_config(_cfg)
             win.destroy()
-            self._auto_transcribe(media_path, with_diarize=(mode_var.get() == "diarize"),
-                                   hf_token=hf_tok, batch=batch)
+            self._auto_transcribe(media_path, with_diarize=with_diarize, hf_token=hf_tok, batch=batch)
 
         btn_row = tk.Frame(footer, bg=BG)
         btn_row.pack(fill="x", padx=24, pady=(12, 14))
+        flat_button(btn_row, "세부 설정", _more, bg=BG3, hover="#33333C",
+                    font=(theme.FONT_FAMILY, 10), padx=18, pady=8).pack(side="left")
         flat_button(btn_row, "생성 시작", _start, bg=ACCENT, fg="white", hover="#AE96E2",
                     font=(theme.FONT_FAMILY, 10, "bold"), padx=22, pady=8).pack(side="right")
         flat_button(btn_row, "취소", win.destroy, bg=BG3, hover="#33333C",
@@ -393,8 +390,7 @@ class TranscribeMixin:
         _mode = _mode_var.get() if _mode_var else getattr(self, "_diarize_mode_init", _DEFAULT_ASR_MODE)
         _lang = getattr(self, "_transcribe_language", "ko")
         _lang = None if _lang == "auto" else _lang
-        _bidx = getattr(self, "_diarize_batch_var", None)
-        _bidx = _bidx.get() if _bidx else getattr(self, "_diarize_batch_init", 3)
+        _max_chars, _long = self._line_length()
         _hint = self._build_proper_noun_hint()
         _num_spk, _exact = self._get_diarize_spk_settings()
         _sens = self._get_diarize_sensitivity()
@@ -410,8 +406,7 @@ class TranscribeMixin:
                     self.after(0, lambda: _set(msg, pct))
 
             res = self._run_ai_job({"type": "transcribe", "media": media_path, "mode": _mode,
-                                    "language": _lang, "asr_hint": _hint,
-                                    "batch": _bidx},
+                                    "language": _lang, "asr_hint": _hint},
                                    on_event=lambda ev: _on_ev(ev, 0, 72 if with_diarize else 90),
                                    cancelled=_cancelled)
             if _cancelled():
@@ -420,7 +415,7 @@ class TranscribeMixin:
 
             self.after(0, lambda: _set("자막 줄 나누는 중...", 72 if with_diarize else 92))
             split_segs = transcript_post.build_lines(
-                segments, getattr(self, "_transcribe_max_chars", transcript_post.DEFAULT_MAX_CHARS), getattr(self, "_transcribe_period", False),
+                segments, _max_chars, getattr(self, "_transcribe_period", False),
                 prompt_words=getattr(self, "_proper_nouns", None) if _hint else None)
             _fixed = self._apply_learned_fixes(split_segs)
 
@@ -438,6 +433,11 @@ class TranscribeMixin:
                 for sg, lab in zip(split_segs, dres["labels"]):
                     sg["speaker"] = f"화자 {lab + 1}" if lab >= 0 else ""
                 _auto = dres["conf"]
+            if _long:   # 화자를 나눈 뒤에 이어야 다른 사람 말이 안 섞임
+                for sg, c in zip(split_segs, _auto or ()):
+                    sg["conf"] = c
+                split_segs = transcript_post.join_sentences(split_segs)
+                _auto = _auto and [sg["conf"] for sg in split_segs]
             return split_segs, _auto, _fixed
 
         def _next_file(i, path):

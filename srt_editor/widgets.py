@@ -1081,7 +1081,8 @@ class ToggleSwitch(tk.Canvas):
 class Segmented(tk.Frame):
     """여러 값 중 하나를 고르는 버튼 묶음 (StringVar 연동, 색이 서서히 바뀜)."""
 
-    def __init__(self, parent, options, variable, command=None):
+    def __init__(self, parent, options, variable, command=None, on_hover=None):
+        """on_hover(값): 마우스를 올린 값, 벗어나면 None."""
         super().__init__(parent, bg=parent.cget("bg"))
         self._var, self._cmd, self._btns = variable, command, []
         import tkinter.font as tkfont
@@ -1094,6 +1095,9 @@ class Segmented(tk.Frame):
             cv.create_image(0, 0, anchor="nw", tags="bg")
             cv.create_text(w / 2, h / 2, text=label, font=font, tags="label")
             cv.bind("<Button-1>", lambda e, v=value: self._select(v))
+            if on_hover:
+                cv.bind("<Enter>", lambda e, v=value: on_hover(v))
+                cv.bind("<Leave>", lambda e: on_hover(None))
             cv.sel = 1.0 if value == variable.get() else 0.0   # 선택 정도 (애니메이션용)
             self._btns.append((cv, value, w, h))
         self._job = None

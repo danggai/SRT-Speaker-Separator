@@ -10,8 +10,8 @@ from ..srt_io import display_to_regex
 from ..theme import ACCENT, BG, BG2, BG3, BORDER, FG, FG_DIM, FG_HINT, FONT_MONO, _apply_dark_titlebar
 from ..version import APP_VERSION, fetch_latest_version
 from .options import OPTION_DEFAULTS
-from ..transcript_post import DEFAULT_MAX_CHARS
-from ..widgets import (CheckBox, DarkScrollbar, PurpleSlider, Segmented, ToggleSwitch, flat_button,
+from ..transcript_post import DEFAULT_MAX_CHARS, saved_length
+from ..widgets import (_watch, CheckBox, DarkScrollbar, PurpleSlider, Segmented, ToggleSwitch, flat_button,
                        rounded_rect_image, show_toast, slide)
 
 
@@ -215,9 +215,12 @@ class SettingsMixin:
             cfg["show_key_hints"] = False
         elif section == "transcribe":
             self._transcribe_max_chars = DEFAULT_MAX_CHARS
+            self._transcribe_length = "normal"
             self._transcribe_language = "ko"
             self._transcribe_period = False
-            cfg.update(transcribe_max_chars=DEFAULT_MAX_CHARS, transcribe_language="ko", transcribe_period=False)
+            cfg.update(transcribe_max_chars=DEFAULT_MAX_CHARS, transcribe_length="normal", transcribe_language="ko",
+                       transcribe_period=False)
+            self._reset_diarize_device(cfg)
             for name, v in (("_transcribe_max_chars_var", DEFAULT_MAX_CHARS), ("_transcribe_period_var", False)):
                 var = getattr(self, name, None)
                 if var is not None:
@@ -225,15 +228,16 @@ class SettingsMixin:
         elif section == "speaker":
             srt_io.g_display_pattern = srt_io.DEFAULT_DISPLAY_PATTERN
             srt_io.g_speaker_pattern = srt_io.DEFAULT_SPEAKER_PATTERN
-            self._diarize_device_init = "auto"
-            cfg["diarize_device"] = "auto"
-            var = getattr(self, "_diarize_device_var", None)
-            if var is not None:
-                try:
-                    var.set("auto")
-                except tk.TclError:
-                    pass
         _save_config(cfg)
+
+    def _reset_diarize_device(self, cfg):
+        self._diarize_device_init = cfg["diarize_device"] = "auto"
+        var = getattr(self, "_diarize_device_var", None)
+        if var is not None:
+            try:
+                var.set("auto")
+            except tk.TclError:
+                pass
 
     def _open_settings(self, tab_idx=0):
         """설정 창 (왼쪽 메뉴 + 오른쪽 카드 묶음)."""
@@ -482,7 +486,7 @@ class SettingsMixin:
         return set(OPTION_DEFAULTS) | {
             "show_key_hints", "speaker_colors", "proper_nouns", "proper_nouns_enabled", "learned_fixes",
             "transcribe_max_chars", "transcribe_period",
-            "transcribe_language", "diarize_mode", "diarize_device", "diarize_batch",
+            "transcribe_length", "transcribe_language", "diarize_mode", "diarize_device",
             "diarize_sensitivity", "diarize_sens_scale", "diarize_spk_exact", "num_speakers",
             "volume"}
 
@@ -491,6 +495,7 @@ class SettingsMixin:
         cfg = _load_config()
         self.__dict__.pop("_opt_cache", None)
         self._transcribe_max_chars = cfg.get("transcribe_max_chars", DEFAULT_MAX_CHARS)
+        self._transcribe_length = saved_length(cfg)
         self._transcribe_period = cfg.get("transcribe_period", False)
         self._transcribe_language = cfg.get("transcribe_language", "ko")
         for name, v in (("_transcribe_max_chars_var", self._transcribe_max_chars),
@@ -501,14 +506,12 @@ class SettingsMixin:
         self._diarize_num_spk_val = cfg.get("num_speakers", 0)
         self._diarize_mode_init = cfg.get("diarize_mode", self._diarize_mode_init)
         self._diarize_device_init = cfg.get("diarize_device", "auto")
-        self._diarize_batch_init = cfg.get("diarize_batch", 3)
         self._diarize_spk_exact_init = cfg.get("diarize_spk_exact", False)
         if cfg.get("diarize_sens_scale") == 2:
             self._diarize_sensitivity_init = cfg.get("diarize_sensitivity", 50)
         for name, v in (("_diarize_num_spk", self._diarize_num_spk_val),
                         ("_diarize_mode_var", self._diarize_mode_init),
                         ("_diarize_device_var", self._diarize_device_init),
-                        ("_diarize_batch_var", self._diarize_batch_init),
                         ("_diarize_sensitivity_var", self._diarize_sensitivity_init),
                         ("_diarize_spk_exact_var", self._diarize_spk_exact_init)):
             var = getattr(self, name, None)
@@ -566,9 +569,19 @@ class SettingsMixin:
         self._settings_title(parent, "자동 자막", section="transcribe")
         card = self._settings_card(parent, "인식")
 
+        # 자막 길이: 짧게·보통·길게, 직접이면 아래 글자 수
+        left, _ = self._settings_row(card, "≡", "자막 길이")
+        length_var = self._length_picker(left, custom="직접")
+        custom_box, custom_end = tk.Frame(card, bg=BG2), tk.Frame(card, bg=BG2)
+        custom_end.pack()
+        custom_box.rows = 0
         # 한 줄 최대 글자 수 (슬라이더 + 직접 입력, 10~50)
-        left, right = self._settings_row(card, "가", "한 줄 최대 글자 수",
-                                         None)
+        left, right = self._settings_row(custom_box, "가", "한 줄 최대 글자 수", None)
+
+        def _show_custom(animate=True):
+            slide(custom_box, length_var.get() == "custom", animate=animate, fill="x", before=custom_end)
+        _watch(custom_box, length_var, _show_custom)
+        _show_custom(False)
         if not hasattr(self, "_transcribe_max_chars_var"):
             self._transcribe_max_chars_var = tk.IntVar(
                 value=getattr(self, "_transcribe_max_chars", DEFAULT_MAX_CHARS))
@@ -622,6 +635,19 @@ class SettingsMixin:
             cfg = _load_config(); cfg["transcribe_language"] = _lang_var.get(); _save_config(cfg)
         Segmented(right, [("한국어", "ko"), ("자동 감지", "auto")], _lang_var, _save_lang).pack()
 
+        _, right = self._settings_row(card, "◎", "처리 장치", "화자 분석에도 적용 · 오류가 나면 CPU로")
+        dev_var = tk.StringVar(value=getattr(self, "_diarize_device_init", "auto"))
+
+        def _save_dev():
+            self._diarize_device_init = dev_var.get()
+            if getattr(self, "_diarize_device_var", None) is not None:
+                try:
+                    self._diarize_device_var.set(dev_var.get())
+                except tk.TclError:
+                    pass
+            cfg = _load_config(); cfg["diarize_device"] = dev_var.get(); _save_config(cfg)
+        Segmented(right, [("GPU 우선", "auto"), ("CPU", "cpu")], dev_var, _save_dev).pack()
+
         card = self._settings_card(parent, "다듬기")
         # 문장부호 (격식체)
         _, right = self._settings_row(card, ".", "문장부호 살리기", "쉼표·온점·따옴표 (끄면 ?!만)")
@@ -674,21 +700,6 @@ class SettingsMixin:
     def _build_speaker_section(self, parent):
         self._settings_title(parent, "화자", section="speaker")
         self._build_pattern_tab(parent)
-
-        card = self._settings_card(parent, "화자 분석")
-        _, right = self._settings_row(card, "◎", "처리 장치",
-                                      "오류가 나면 CPU로")
-        dev_var = tk.StringVar(value=getattr(self, "_diarize_device_init", "auto"))
-
-        def _save_dev():
-            self._diarize_device_init = dev_var.get()
-            if getattr(self, "_diarize_device_var", None) is not None:
-                try:
-                    self._diarize_device_var.set(dev_var.get())
-                except tk.TclError:
-                    pass
-            cfg = _load_config(); cfg["diarize_device"] = dev_var.get(); _save_config(cfg)
-        Segmented(right, [("GPU 우선", "auto"), ("CPU", "cpu")], dev_var, _save_dev).pack()
 
     def _build_pattern_tab(self, parent):
         """화자 표시 형식 (SRT에 화자 이름을 적는 방식)."""

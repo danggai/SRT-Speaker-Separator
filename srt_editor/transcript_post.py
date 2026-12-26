@@ -7,6 +7,10 @@ import zlib
 
 MIN_DUR = 0.3       # 이보다 짧은 줄은 늘림 (초)
 DEFAULT_MAX_CHARS = 20   # 줄당 글자 수 기본값 (직접 만든 자막: 중앙값 10자, 90%가 19자 이하)
+LENGTH_CHARS = {"short": 10, "normal": 15, "long": 15}   # 자막 길이 선택 → 줄당 글자 수 (long은 나눈 뒤 이어 붙임)
+LONG_MIN, LONG_MAX, LONG_HARD = 24, 30, 34   # '길게' 한 줄의 글자 수: 이보다 짧거나 길면 벌점, 넘지 않는 선
+LONG_SEC, LONG_HARD_SEC = 5.5, 7.0   # '길게' 한 줄의 시간 (초)
+LONG_PAUSE = 1.2    # 이만큼 쉬면 '길게'도 이어 붙이지 않음 (초)
 MIN_RATIO = 0.45    # 줄이 이만큼 찼을 때만 문장 경계에서 일찍 끊음
 OVERFLOW_CHARS = 5  # 이만큼 넘치는 건 한 줄로 둠 (짧은 꼬리 줄 방지, 직접 고친 자막도 10%가 20자 초과)
 CLAUSE_BONUS = 8    # 고르게 나눌 때 문장 경계에서 끊는 쪽을 우대하는 정도
@@ -445,7 +449,80 @@ def build_lines(segments, max_chars=DEFAULT_MAX_CHARS, add_period=False, prompt_
         breath = any("breath" in w for w in seg.get("words") or [])
         for piece in split_by_breath(seg, max_chars) if breath else split_at_pauses(seg):
             for l in split_segment(piece, max_chars):
+                l["stop"] = l["text"].rstrip("\"'”’ ").endswith((".", "?", "!", "…"))
                 l["text"] = finish_text(l["text"], add_period)
                 if l["text"] and not is_hallucination(l["text"]):
                     lines.append(l)
-    return fill_gaps(lead_in(fix_timing(drop_repeats(lines))))
+    lines = fix_timing(drop_repeats(lines))
+    for l in lines:
+        l["said"] = l["end"]   # 말이 실제로 끝난 시각 (join_sentences가 쉼을 잴 때 씀)
+    return fill_gaps(lead_in(lines))
+
+
+def saved_length(cfg):
+    """설정에 저장된 자막 길이. 고른 적 없으면 예전에 정한 글자 수를 그대로 살림."""
+    kind = cfg.get("transcribe_length")
+    if kind in LENGTH_CHARS or kind == "custom":
+        return kind
+    chars = cfg.get("transcribe_max_chars")
+    return "normal" if chars is None else {10: "short", 15: "normal"}.get(chars, "custom")
+
+
+def _join_cost(a, b):
+    """'길게'에서 a와 b 사이를 끊는 값 (작을수록 끊기 좋음). 반드시 끊어야 하면 None."""
+    pause = b["start"] - a.get("said", a["end"])
+    if pause >= LONG_PAUSE or a.get("speaker", "") != b.get("speaker", ""):
+        return None
+    words, nxt = a["text"].split() or [""], (b["text"].split() or [""])[0].rstrip(",")
+    last = words[-1]
+    if last.startswith("여러분") and len(words) > 1 and sentence_end_word(words[-2]):   # "~습니다 여러분들"
+        last = words[-2]
+    if a.get("stop"):
+        cost = 0
+    elif sentence_end_word(last):
+        cost = 3
+    else:
+        cost = 9 if last.endswith(_CONNECT_ENDS + ("고", "서", "면", "요", "죠", "까")) else 20
+        cost += 10 * dangling_word(last)
+        if nxt in _OPENERS:
+            cost = min(cost, 3)
+    return cost - 10 * max(0.0, min(pause, 1.0))
+
+
+def join_sentences(lines):
+    """짧게 나눈 줄을 한 문장쯤 되게 이어 붙임 (자막 길이 '길게'). 화자가 바뀌거나 오래 쉬면 안 붙임."""
+    n, inf = len(lines), float("inf")
+    cost = [_join_cost(a, b) for a, b in zip(lines, lines[1:])] + [0]
+    best, back = [0] + [inf] * n, [0] * (n + 1)
+    for e in range(1, n + 1):
+        width, crossed = -1, 0
+        for s in range(e - 1, -1, -1):
+            if s < e - 1:
+                if cost[s] is None:
+                    break
+                crossed += 7 * (cost[s] <= 3)   # 끝난 문장을 넘어 잇는 건 덜 좋음
+            width += len(lines[s]["text"]) + 1
+            dur = lines[e - 1].get("said", lines[e - 1]["end"]) - lines[s]["start"]
+            if s < e - 1 and (width > LONG_HARD or dur > LONG_HARD_SEC):
+                break
+            c = (best[s] + (cost[e - 1] or 0) + crossed + 0.06 * max(0, LONG_MIN - width) ** 2
+                 + 2 * max(0, width - LONG_MAX) ** 2 + 8 * max(0, dur - LONG_SEC) ** 2)
+            if c < best[e]:
+                best[e], back[e] = c, s
+    out, e = [], n
+    while e:
+        group = lines[back[e]:e]
+        e = back[e]
+        new = dict(group[0], text=" ".join(l["text"] for l in group), end=group[-1]["end"],
+                   said=group[-1].get("said", group[-1]["end"]), stop=group[-1].get("stop"))
+        if "conf" in new:
+            new["conf"] = min(l["conf"] for l in group)
+        if all(l.get("gaps") is not None for l in group):
+            gaps = list(group[0]["gaps"])
+            for a, b in zip(group, group[1:]):
+                gaps += [(a.get("said", a["end"]) + b["start"]) / 2] + list(b["gaps"])
+            new["gaps"] = gaps
+        else:
+            new.pop("gaps", None)
+        out.append(new)
+    return out[::-1]

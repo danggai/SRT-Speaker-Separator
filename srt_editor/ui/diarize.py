@@ -8,7 +8,7 @@ from .. import ai_runtime, line_speakers, theme
 from ..config import _add_recent_token, _load_config, _save_config
 from ..speech import _apply_diarize_sensitivity as _apply_diarize_sensitivity_impl
 from ..speech import _DEFAULT_ASR_MODE, _friendly_transcribe_error
-from ..theme import ACCENT, BG, BG2, BG3, BORDER, FG, FG_DIM, FG_HINT, FONT_MONO, ON_BG
+from ..theme import ACCENT, BG, BG2, BG3, BORDER, FG, FG_DIM, FONT_MONO, ON_BG
 from ..widgets import (DimOverlay, NumberStepper, PopupMenu, Segmented, ToggleSwitch, _gradient_bar_rows,
                        _mix, _watch, ask_choice, flat_button, present_dialog, slide)
 
@@ -113,7 +113,6 @@ class DiarizeMixin:
             self._diarize_mode_var = tk.StringVar(
                 value=getattr(self, "_diarize_mode_init", _DEFAULT_ASR_MODE))
 
-        # 연산: 처리 장치 + GPU 사용량 (5단계)
         card = self._settings_card(parent, "연산")
         _, right = self._settings_row(card, "◉", "처리 장치",
                                       "GPU 우선: CUDA 가능하면 GPU, 아니면 CPU로 자동 전환")
@@ -121,58 +120,6 @@ class DiarizeMixin:
             self._diarize_device_var = tk.StringVar(
                 value=getattr(self, "_diarize_device_init", "auto"))
         Segmented(right, [("GPU 우선", "auto"), ("CPU", "cpu")], self._diarize_device_var).pack()
-
-        _BATCH_MAP, _BATCH_LABEL = [2, 4, 8, 16, 32], ["최소", "낮음", "보통", "권장", "최대"]
-        _VRAM_HINT = ["~2 GB", "~4 GB", "~6 GB", "~8 GB", "~12 GB+"]
-        if not hasattr(self, "_diarize_batch_var"):
-            self._diarize_batch_var = tk.IntVar(value=getattr(self, "_diarize_batch_init", 3))
-        left, _ = self._settings_row(card, "▮", "GPU 사용량")
-        gpu_lbl = tk.Label(left, bg=BG2, fg=ACCENT, font=(theme.FONT_FAMILY, 9, "bold"), anchor="w")
-        gpu_lbl.pack(fill="x", pady=(2, 0))
-        _SL_W, _SL_H, _PAD, _N = 360, 52, 20, len(_BATCH_MAP)
-        sl = tk.Canvas(left, width=_SL_W, height=_SL_H, bg=BG2, highlightthickness=0)
-        sl.pack(anchor="w", pady=(4, 0))
-        _TY, _TRACK_W, _on = _SL_H // 2 - 4, _SL_W - 2 * _PAD, [True]
-
-        def _x(i):
-            return _PAD + int(i / (_N - 1) * _TRACK_W)
-
-        def _draw(idx):
-            sl.delete("all")
-            dim = not _on[0]
-            track, fill = ("#2A2A33", "#44444F") if dim else (BG3, ACCENT)
-            sl.create_rectangle(_PAD, _TY - 2, _SL_W - _PAD, _TY + 2, fill=track, outline="")
-            if idx > 0:
-                sl.create_rectangle(_PAD, _TY - 2, _x(idx), _TY + 2, fill=fill, outline="")
-            for i in range(_N):
-                r = 7 if i == idx else 5
-                active = i <= idx
-                sl.create_oval(_x(i) - r, _TY - r, _x(i) + r, _TY + r,
-                               fill=fill if active else track, outline=fill if active else track)
-                if i == idx and not dim:
-                    sl.create_oval(_x(i) - 2, _TY - 2, _x(i) + 2, _TY + 2, fill="white", outline="")
-                sl.create_text(_x(i), _TY + 16, text=_BATCH_LABEL[i], anchor="n",
-                               fill=(FG_DIM if dim else FG) if i == idx else (FG_HINT if dim else FG_DIM),
-                               font=(theme.FONT_FAMILY, 8, "bold" if i == idx else "normal"))
-
-        def _on_batch(*_):
-            idx = max(0, min(self._diarize_batch_var.get(), _N - 1))
-            _draw(idx)
-            gpu_lbl.configure(text=f"batch {_BATCH_MAP[idx]}  ·  VRAM {_VRAM_HINT[idx]}")
-
-        def _click(e):
-            if _on[0]:
-                self._diarize_batch_var.set(min(range(_N), key=lambda i: abs(e.x - _x(i))))
-                _on_batch()
-        sl.bind("<Button-1>", _click)
-        sl.bind("<B1-Motion>", _click)
-
-        def _on_device(*_):
-            _on[0] = self._diarize_device_var.get() != "cpu"
-            gpu_lbl.configure(fg=ACCENT if _on[0] else FG_DIM)
-            _on_batch()
-        _watch(sl, self._diarize_device_var, _on_device)
-        _on_device()
 
         btn_row = tk.Frame(footer_parent, bg=BG)
         btn_row.pack(fill="x", padx=24, pady=(12, 14))
@@ -287,7 +234,6 @@ class DiarizeMixin:
         num_spk     = _safe_get(getattr(self, "_diarize_num_spk",  None), getattr(self, "_diarize_num_spk_val", 0))
         mode        = _safe_get(getattr(self, "_diarize_mode_var", None), getattr(self, "_diarize_mode_init", _DEFAULT_ASR_MODE))
         device_pref = _safe_get(getattr(self, "_diarize_device_var", None), getattr(self, "_diarize_device_init", "auto"))
-        batch_idx   = _safe_get(getattr(self, "_diarize_batch_var", None), 3)
         sensitivity = _safe_get(getattr(self, "_diarize_sensitivity_var", None), getattr(self, "_diarize_sensitivity_init", 50))
         spk_exact   = _safe_get(getattr(self, "_diarize_spk_exact_var", None), getattr(self, "_diarize_spk_exact_init", False))
 
@@ -300,7 +246,7 @@ class DiarizeMixin:
         _cfg["num_speakers"]   = num_spk
         _cfg["diarize_mode"]   = mode
         _cfg["diarize_device"] = device_pref
-        _cfg["diarize_batch"]  = batch_idx
+        _cfg.pop("diarize_batch", None)   # 예전 버전의 GPU 사용량
         _cfg["diarize_sensitivity"] = sensitivity
         _cfg["diarize_sens_scale"]  = 2
         _cfg["diarize_spk_exact"]   = bool(spk_exact)
@@ -309,7 +255,6 @@ class DiarizeMixin:
         self._diarize_num_spk_val = num_spk
         self._diarize_mode_init   = mode
         self._diarize_device_init = device_pref
-        self._diarize_batch_init  = batch_idx
         self._diarize_sensitivity_init = sensitivity
 
     def _get_diarize_spk_settings(self):

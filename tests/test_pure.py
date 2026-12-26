@@ -282,7 +282,31 @@ def speech_asr_modes_complete():
     for m in ("fast", "balanced", "accurate", "best"):
         expect(m in speech._ASR_MODES, f"{m} 모드 없음")
     expect(speech._DEFAULT_ASR_MODE in speech._ASR_MODES, "기본 모드가 목록에 없음")
-    eq(len(speech._DIARIZE_BATCH_MAP), 5, "GPU 사용량 단계")
+
+
+def gpu_batch_shrinks_only_when_memory_runs_out():
+    from srt_editor import speech
+    tried, shrunk = [], []
+
+    def run(b):
+        tried.append(b)
+        if b > 4:
+            raise RuntimeError("CUDA failed with error out of memory")
+        return "됨"
+    eq(speech.run_with_smaller_batch(run, speech._GPU_BATCHES, shrunk.append), ("됨", 4))
+    eq((tried, shrunk), ([16, 8, 4], [8, 4]))
+
+    def broken(b):
+        tried.append(b)
+        raise RuntimeError("파일이 깨졌어요")
+    tried.clear()
+    for fn, sizes, n in ((broken, (16, 8), 1), (lambda b: run(16), (2, 1), 2)):
+        tried.clear()
+        try:
+            speech.run_with_smaller_batch(fn, sizes)
+            expect(False, "끝까지 안 되면 오류를 알려야 함")
+        except RuntimeError:
+            eq(len(tried), n, "다른 오류는 다시 안 함, 가장 작은 값까지만 줄임")
 
 
 # ───────── 버전 비교 ─────────
@@ -340,7 +364,7 @@ def correction_rules():
 
 @test
 def speech_helpers():
-    steps(speech_assign_speakers_by_overlap, speech_split_segments_by_speaker, speech_diarize_sensitivity_scales_fa_or_threshold, speech_friendly_errors, speech_asr_modes_complete)
+    steps(speech_assign_speakers_by_overlap, speech_split_segments_by_speaker, speech_diarize_sensitivity_scales_fa_or_threshold, speech_friendly_errors, speech_asr_modes_complete, gpu_batch_shrinks_only_when_memory_runs_out)
 
 
 @test
