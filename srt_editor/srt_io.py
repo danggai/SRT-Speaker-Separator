@@ -67,11 +67,16 @@ def parse_srt_time(ts):
     return h * 3600 + mi * 60 + s + float("0." + frac)
 
 
+# 번호 줄 바로 다음이 시간 줄이면 새 자막의 시작
+_CUE_START_RE = re.compile(r"\n(?=[ \t]*\d+[ \t]*\n[ \t]*\d+:\d+:\d+[,.]\d+[ \t]*-->)")
+
+
 def parse_srt(filepath, pattern=None):
     pat = pattern if pattern is not None else g_speaker_pattern
     with open(filepath, "r", encoding="utf-8-sig") as f:
         content = f.read()
-    blocks = re.split(r"\n\s*\n", content.strip())
+    blocks = [cue for block in re.split(r"\n\s*\n", content.strip())
+              for cue in _CUE_START_RE.split(block)]   # 자막 사이에 빈 줄이 없는 파일도 나눔
     subs = []
     for block in blocks:
         lines = block.strip().splitlines()

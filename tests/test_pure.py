@@ -31,6 +31,17 @@ def srtio_parse_bom_and_crlf():
     eq(srt_io.parse_srt(str(p2)), srt_io.parse_srt(str(p1)), "CRLF+BOM 파일이 일반 파일과 달라요")
 
 
+def srtio_parse_without_blank_lines():
+    from srt_editor import srt_io
+    d = fresh_dir()
+    p1 = write_srt_file(d / "plain.srt", sample_subs(12))
+    p2 = _write(d / "tight.srt", p1.read_text(encoding="utf-8").replace("\n\n", "\n").replace("\n", "\r\n"))
+    eq(srt_io.parse_srt(str(p2)), srt_io.parse_srt(str(p1)), "빈 줄 없는 파일도 똑같이 읽음")
+    p3 = _write(d / "num.srt", "1\n00:00:01,000 --> 00:00:02,000\n숫자\n7\n2\n00:00:02,000 --> 00:00:03,000\n\n"
+                               "3\n00:00:03,000 --> 00:00:04,000\n끝\n")
+    eq([s["text"] for s in srt_io.parse_srt(str(p3))], ["숫자\n7", "", "끝"], "숫자만 있는 줄·빈 자막은 그대로")
+
+
 def srtio_parse_multiline_text():
     from srt_editor import srt_io
     p = _write(fresh_dir() / "m.srt", "1\n00:00:01,000 --> 00:00:03,000\n[민지] 첫 줄\n둘째 줄\n\n2\n00:00:04,000 --> 00:00:05,000\n끝\n")
@@ -339,7 +350,7 @@ def safe_filename_rules():
 
 @test
 def srtio_parse():
-    steps(srtio_parse_basic, srtio_parse_bom_and_crlf, srtio_parse_multiline_text, srtio_parse_speaker_tag_variants, srtio_parse_custom_pattern, srtio_display_pattern_needs_speaker_marker)
+    steps(srtio_parse_basic, srtio_parse_bom_and_crlf, srtio_parse_without_blank_lines, srtio_parse_multiline_text, srtio_parse_speaker_tag_variants, srtio_parse_custom_pattern, srtio_display_pattern_needs_speaker_marker)
 
 
 @test
