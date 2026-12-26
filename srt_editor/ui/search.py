@@ -52,6 +52,7 @@ class SearchMixin:
             b.pack(side="left", padx=(6, 0))
             Tooltip(b, tip, delay=400)
 
+        parent.bind("<Configure>", lambda e: self._fit_search(e.width) if e.widget is parent else None, add="+")
         self._search_var.trace_add("write", lambda *_: self._search_update())
         ent.bind("<Return>", lambda e: (self._search_step(1), "break")[1])
         ent.bind("<KP_Enter>", lambda e: (self._search_step(1), "break")[1])
@@ -61,6 +62,19 @@ class SearchMixin:
             rep.bind(seq, lambda e: (self._replace_all(), "break")[1])
         for w in (ent, rep):
             w.bind("<Escape>", lambda e: (self._close_search(), "break")[1])
+
+    def _fit_search(self, room):
+        """창이 좁으면 입력칸을 줄여 검색 창이 잘리지 않게."""
+        from tkinter import font as tkfont
+        ent, rep = self._search_entry, self._replace_entry
+        ch = tkfont.Font(font=ent.cget("font")).measure("0")
+        now = int(ent.cget("width")) + int(rep.cget("width"))
+        fit = now + (room - 34 - self._search_bar.winfo_reqwidth()) // ch
+        total = max(16, min(48, fit))
+        if total != now:
+            ent.configure(width=round(total * 28 / 48))
+            rep.configure(width=total - round(total * 28 / 48))
+            self.update_idletasks()
 
     def _open_search(self, event=None, replace=False):
         if not self._search_bar.winfo_ismapped() or getattr(self, "_search_closing", False):

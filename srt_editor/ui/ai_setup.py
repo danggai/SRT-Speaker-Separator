@@ -143,7 +143,7 @@ class AISetupMixin:
     def _build_ai_card(self, parent):
         """설정 → 저장 공간의 'AI 부품' 카드: 상태와 설치·다시 설치·삭제."""
         card = self._settings_card(parent, "AI 부품")
-        left, right = self._settings_row(card, "AI", "AI 부품", "자동 자막·화자 분석용")
+        left, right = self._settings_row(card, "box", "AI 부품", "자동 자막·화자 분석용")
         info_lbl = tk.Label(left, text="", bg=BG2, fg=theme.ACCENT_TEXT, anchor="w", justify="left",
                             font=(theme.FONT_FAMILY, 9, "bold"))
         info_lbl.pack(fill="x", pady=(4, 0))

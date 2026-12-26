@@ -59,11 +59,11 @@ class DiarizeMixin:
         desc = "0이면 자동"
         if seed_note:
             desc += " · 미리 지정한 화자가 있으면 무시"
-        _, right = self._settings_row(card, "#", "출연자 수", desc)
+        _, right = self._settings_row(card, "users", "출연자 수", desc)
         if not hasattr(self, "_diarize_num_spk"):
             self._diarize_num_spk = tk.IntVar(value=getattr(self, "_diarize_num_spk_val", 0))
         NumberStepper(right, self._diarize_num_spk, 0, 20).pack()
-        left, right = self._settings_row(card, "=", "인원이 확실해요", "")
+        left, right = self._settings_row(card, "check", "인원이 확실해요", "")
         if not hasattr(self, "_diarize_spk_exact_var"):
             self._diarize_spk_exact_var = tk.BooleanVar(
                 value=getattr(self, "_diarize_spk_exact_init", False))
@@ -101,7 +101,7 @@ class DiarizeMixin:
                              "화자마다 3~5줄을 먼저 지정하면 더 정확해요.")
 
         card = self._settings_card(parent, "계정")
-        left, _ = self._settings_row(card, "K", "HuggingFace 토큰", "분석 모델을 내려받을 때 필요해요")
+        left, _ = self._settings_row(card, "token", "HuggingFace 토큰", "분석 모델을 내려받을 때 필요해요")
         self._hf_token_var = tk.StringVar(value=getattr(self, "_hf_token", ""))
         self._hf_token_row(left, self._hf_token_var).pack(fill="x", pady=(8, 0))
 
@@ -114,7 +114,7 @@ class DiarizeMixin:
                 value=getattr(self, "_diarize_mode_init", _DEFAULT_ASR_MODE))
 
         card = self._settings_card(parent, "연산")
-        _, right = self._settings_row(card, "◉", "처리 장치",
+        _, right = self._settings_row(card, "chip", "처리 장치",
                                       "GPU 우선: CUDA 가능하면 GPU, 아니면 CPU로 자동 전환")
         if not hasattr(self, "_diarize_device_var"):
             self._diarize_device_var = tk.StringVar(

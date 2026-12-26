@@ -510,10 +510,10 @@ class SRTEditor(
 
         # 오른쪽 끝부터: 내보내기(강조) → 설정 → 미지정 카운터
         tk.Frame(top, bg=TB_BG, width=6).pack(side="right")
-        # 내보내기는 밝은 바탕으로 강조
+        # 내보내기는 포인트 색으로 강조
         self._export_btn = _tool("export", "내보내기", self.export, "화자별 자막 내보내기",
-                                 side="right", bg="#DCDCDC", hover="#FFFFFF",
-                                 fg="#161616", fg_hover="#161616")
+                                 side="right", bg=theme.ACCENT, hover=theme.ACCENT_HOVER,
+                                 fg="#FFFFFF", fg_hover="#FFFFFF")
         _tool("settings", "설정", self._open_settings, "설정", side="right")
         _tool("keys", "단축키", self._toggle_key_hints, "버튼에 단축키 표시 켜기/끄기", side="right")
         _sep(side="right")

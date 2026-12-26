@@ -786,3 +786,21 @@ def fast_scroll_and_window_drag_draw_once(app):
         for k in (*calls, "_mouse_held", "_RESIZE_WAIT"):
             app.__dict__.pop(k, None)
         app._wf_zoom, app._wf_offset = 1.0, 0.0
+
+
+@test
+def search_bar_fits_narrow_window(app):
+    load_sample(app)
+    try:
+        for w in (900, 1280):
+            app.geometry(f"{w}x700")
+            pump(0.3)
+            app._open_replace()
+            pump(0.2)
+            bar = app._search_bar
+            expect(bar.winfo_x() >= 0 and bar.winfo_width() >= bar.winfo_reqwidth(), f"폭 {w}에서 안 잘림 {bar.winfo_x()}")
+        eq((app._search_entry.cget("width"), app._replace_entry.cget("width")), (28, 20), "넓어지면 원래 폭")
+    finally:
+        app._close_search()
+        app.geometry("1280x800")
+        pump(0.3)

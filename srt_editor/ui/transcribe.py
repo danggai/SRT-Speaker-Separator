@@ -195,7 +195,7 @@ class TranscribeMixin:
         cpu = self._diarize_device_var.get() == "cpu"
 
         card = self._settings_card(inner)
-        left, _ = self._settings_row(card, "◆", "용도")
+        left, _ = self._settings_row(card, "target", "용도")
         use_var = tk.StringVar(value="draft" if self._diarize_mode_var.get() in _DRAFT_MODES else "final")
         use_note = tk.Label(left, bg=BG2, fg=FG_DIM, anchor="w", font=(theme.FONT_FAMILY, 9))
 
@@ -206,10 +206,10 @@ class TranscribeMixin:
         use_note.pack(fill="x")
         _use()
 
-        left, _ = self._settings_row(card, "≡", "자막 길이")
+        left, _ = self._settings_row(card, "width", "자막 길이")
         self._length_picker(left, custom=f"직접 {self._transcribe_max_chars}자" if self._transcribe_length == "custom" else None)
 
-        _, right = self._settings_row(card, "☺", "화자도 나누기", "여러 명이 나올 때 (더 걸려요)")
+        _, right = self._settings_row(card, "users", "화자도 나누기", "여러 명이 나올 때 (더 걸려요)")
         diar_var = tk.BooleanVar(value=diarize)
         ToggleSwitch(right, diar_var).pack()
 
@@ -220,7 +220,7 @@ class TranscribeMixin:
         hf_tok_var = tk.StringVar(value=saved_token)
         card = self._settings_card(diar_holder)
         if not saved_token:
-            left, _ = self._settings_row(card, "K", "HuggingFace 토큰", "처음 한 번만 넣으면 돼요")
+            left, _ = self._settings_row(card, "token", "HuggingFace 토큰", "처음 한 번만 넣으면 돼요")
             self._hf_token_row(left, hf_tok_var).pack(fill="x", pady=(8, 0))
         self._speaker_count_rows(card)
 

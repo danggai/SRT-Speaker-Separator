@@ -11,7 +11,7 @@ from ..theme import ACCENT, BG, BG2, BG3, BORDER, FG, FG_DIM, FG_HINT, FONT_MONO
 from ..version import APP_VERSION, fetch_latest_version
 from .options import OPTION_DEFAULTS
 from ..transcript_post import DEFAULT_MAX_CHARS, PUNCT_DEFAULT, finish_text, saved_length, saved_punct
-from ..widgets import (_watch, CheckBox, DarkScrollbar, PurpleSlider, Segmented, ToggleChips, ToggleSwitch, flat_button,
+from ..widgets import (_watch, CheckBox, DarkScrollbar, PurpleSlider, Segmented, ToggleChips, ToggleSwitch, flat_button, line_icon,
                        rounded_rect_image, show_toast, slide)
 
 
@@ -154,8 +154,7 @@ class SettingsMixin:
         badge = tk.Canvas(row, width=30, height=30, bg=BG2, highlightthickness=0)
         badge.pack(side="left", anchor="n", padx=(0, 12))
         badge.create_image(0, 0, anchor="nw", image=rounded_rect_image(30, 30, 8, theme.ON_BG))
-        badge.create_text(15, 15, text=icon, fill=theme.ON_FG,
-                          font=(theme.FONT_FAMILY, 11, "bold"))
+        badge.create_image(15, 15, image=line_icon(icon, 16, theme.ON_FG))
         right = tk.Frame(row, bg=BG2)
         right.pack(side="right", anchor="center")
         left = tk.Frame(row, bg=BG2)
@@ -394,15 +393,15 @@ class SettingsMixin:
     def _build_general_section(self, parent):
         self._settings_title(parent, "일반", section="general")
         card = self._settings_card(parent, "시작")
-        _, right = self._settings_row(card, "⌂", "시작 화면", None)
+        _, right = self._settings_row(card, "home", "시작 화면", None)
         start_var = tk.StringVar(value="last" if self._opt("startup_open_last") else "home")
         Segmented(right, [("홈 화면", "home"), ("마지막 파일", "last")], start_var,
                   lambda: self._set_opt("startup_open_last", start_var.get() == "last")).pack()
 
         card = self._settings_card(parent, "앱")
-        _, right = self._settings_row(card, "↑", "새 버전 알림", None)
+        _, right = self._settings_row(card, "update", "새 버전 알림", None)
         self._opt_toggle(right, "update_check")
-        _, right = self._settings_row(card, "K", "단축키 표시",
+        _, right = self._settings_row(card, "keys", "단축키 표시",
                                       "버튼 위에 단축키 표시")
         var = tk.BooleanVar(value=bool(getattr(self, "_key_hints_on", False)))
 
@@ -413,13 +412,13 @@ class SettingsMixin:
 
         more = self._settings_more(parent)
         card = self._settings_card(more, "단축키 안내")
-        _, right = self._settings_row(card, "⌨", "지금 쓸 수 있는 키", "화면 아래 한 줄로 표시")
+        _, right = self._settings_row(card, "list", "지금 쓸 수 있는 키", "화면 아래 한 줄로 표시")
         self._opt_toggle(right, "context_keys", self._update_ctx_keys)
-        _, right = self._settings_row(card, "✦", "단축키 알림", "마우스로 한 동작에 단축키 알려 주기")
+        _, right = self._settings_row(card, "bulb", "단축키 알림", "마우스로 한 동작에 단축키 알려 주기")
         self._opt_toggle(right, "key_tips")
 
         card = self._settings_card(more, "설정 파일")
-        _, right = self._settings_row(card, "⇅", "설정 내보내기 · 불러오기",
+        _, right = self._settings_row(card, "swap", "설정 내보내기 · 불러오기",
                                       "토큰·최근 파일은 빼고 저장")
         win = parent.winfo_toplevel()
         flat_button(right, "불러오기", lambda: self._import_settings(win), bg=BG3,
@@ -541,39 +540,39 @@ class SettingsMixin:
     def _build_edit_section(self, parent):
         self._settings_title(parent, "편집", section="edit")
         card = self._settings_card(parent, "화자 지정")
-        _, right = self._settings_row(card, "↓", "지정 후 다음 줄로",
+        _, right = self._settings_row(card, "next", "지정 후 다음 줄로",
                                       "숫자 키로 지정하면 아래 줄 선택")
         self._opt_toggle(right, "advance_after_assign")
-        _, right = self._settings_row(card, "?", "? 줄 지정 후 다음 ? 줄로",
+        _, right = self._settings_row(card, "question", "? 줄 지정 후 다음 ? 줄로",
                                       "재생 중이면 이어서 재생")
         self._opt_toggle(right, "advance_to_check")
 
         card = self._settings_card(parent, "재생")
-        _, right = self._settings_row(card, "▸", "자막 클릭 시 재생 위치 이동",
+        _, right = self._settings_row(card, "play", "자막 클릭 시 재생 위치 이동",
                                       None)
         self._opt_toggle(right, "click_seek")
-        _, right = self._settings_row(card, "⇣", "재생 중 자막 목록 따라가기",
+        _, right = self._settings_row(card, "follow", "재생 중 자막 목록 따라가기",
                                       "재생 줄이 화면 밖으로 나가면 넘김")
         self._opt_toggle(right, "follow_playback")
 
         more = self._settings_more(parent)
         card = self._settings_card(more, "이동 간격")
-        _, right = self._settings_row(card, "↔", "←/→ 이동 간격", None)
+        _, right = self._settings_row(card, "arrows", "←/→ 이동 간격", None)
         self._opt_number(right, "seek_step", "초", 0.1, 60, is_float=True)
         self._opt_number(right, "seek_step_shift", "초", 0.1, 300, is_float=True, label="Shift")
         self._opt_number(right, "seek_step_ctrl", "초", 0.01, 10, is_float=True, label="Ctrl")
 
         card = self._settings_card(more, "자막 추가 · 타임라인")
-        _, right = self._settings_row(card, "+", "새 자막 기본 길이",
+        _, right = self._settings_row(card, "plus", "새 자막 기본 길이",
                                       "Ctrl+A·+ 자막으로 추가할 때")
         self._opt_number(right, "new_sub_len", "초", 0.5, 30, is_float=True)
-        _, right = self._settings_row(card, "✂", "나눌 때 내용도 나누기",
+        _, right = self._settings_row(card, "cut", "나눌 때 내용도 나누기",
                                       "재생 위치에 해당하는 단어에서 나눔")
         self._opt_toggle(right, "split_text")
-        _, right = self._settings_row(card, "≡", "타임라인 시간 잠금",
+        _, right = self._settings_row(card, "lock", "타임라인 시간 잠금",
                                       "파형에서 자막을 끌어 옮기지 못하게")
         self._opt_toggle(right, "lock_timeline")
-        _, right = self._settings_row(card, "⇹", "붙은 경계 함께 옮기기",
+        _, right = self._settings_row(card, "link", "붙은 경계 함께 옮기기",
                                       "Q/W·Alt+←/→, 경계 Ctrl+드래그 때 맞닿은 옆 줄도 같이")
         self._opt_toggle(right, "link_edges")
 
@@ -584,13 +583,13 @@ class SettingsMixin:
         card = self._settings_card(parent, "길이")
 
         # 자막 길이: 짧게·길게, 직접이면 아래 글자 수
-        left, _ = self._settings_row(card, "≡", "자막 길이")
+        left, _ = self._settings_row(card, "width", "자막 길이")
         length_var = self._length_picker(left, custom="직접")
         custom_box, custom_end = tk.Frame(card, bg=BG2), tk.Frame(card, bg=BG2)
         custom_end.pack()
         custom_box.rows = 0
         # 한 줄 최대 글자 수 (슬라이더 + 직접 입력, 10~50)
-        left, right = self._settings_row(custom_box, "가", "한 줄 최대 글자 수", None)
+        left, right = self._settings_row(custom_box, "text", "한 줄 최대 글자 수", None)
 
         def _show_custom(animate=True):
             slide(custom_box, length_var.get() == "custom", animate=animate, fill="x", before=custom_end)
@@ -641,7 +640,7 @@ class SettingsMixin:
         _chars_entry.bind("<FocusOut>", _chars_entry_commit)
 
         card = self._settings_card(parent, "다듬기")
-        left, _ = self._settings_row(card, ".", "살릴 문장부호")
+        left, _ = self._settings_row(card, "punct", "살릴 문장부호")
         punct_var = tk.StringVar(value=self._transcribe_punct)
         sample = tk.Label(left, bg=BG3, fg=FG, anchor="w", padx=12, pady=7, font=(theme.FONT_FAMILY, 10))
 
@@ -658,7 +657,7 @@ class SettingsMixin:
 
         # 고유명사 사전
         self._ensure_proper_nouns_init()
-        _, right = self._settings_row(card, "#", "고유명사 사전",
+        _, right = self._settings_row(card, "book", "고유명사 사전",
                                       "등록한 이름·용어를 더 잘 인식")
         btn = flat_button(right, "", lambda: self._open_proper_noun_manager(on_close=_refresh_pn),
                           bg=BG3, hover="#404040", font=(theme.FONT_FAMILY, 9), padx=14, pady=6)
@@ -669,7 +668,7 @@ class SettingsMixin:
         _refresh_pn()
 
         # 고친 말 배우기
-        _, right = self._settings_row(card, "✎", "고친 말 배우기",
+        _, right = self._settings_row(card, "pen", "고친 말 배우기",
                                       "두 번 이상 고친 말은 다음 자동 자막에 반영")
         lf_btn = flat_button(right, "", lambda: _clear_lf(), bg=BG3, hover="#404040",
                              font=(theme.FONT_FAMILY, 9), padx=10, pady=4)
@@ -693,7 +692,7 @@ class SettingsMixin:
 
         card = self._settings_card(self._settings_more(parent), "인식 방식")
         # 인식 언어
-        _, right = self._settings_row(card, "A", "인식 언어", None)
+        _, right = self._settings_row(card, "globe", "인식 언어", None)
         _lang_var = tk.StringVar(value=getattr(self, "_transcribe_language", "ko"))
 
         def _save_lang():
@@ -701,7 +700,7 @@ class SettingsMixin:
             cfg = _load_config(); cfg["transcribe_language"] = _lang_var.get(); _save_config(cfg)
         Segmented(right, [("한국어", "ko"), ("자동 감지", "auto")], _lang_var, _save_lang).pack()
 
-        _, right = self._settings_row(card, "◎", "처리 장치", "화자 분석에도 적용 · 오류가 나면 CPU로")
+        _, right = self._settings_row(card, "chip", "처리 장치", "화자 분석에도 적용 · 오류가 나면 CPU로")
         dev_var = tk.StringVar(value=getattr(self, "_diarize_device_init", "auto"))
 
         def _save_dev():
@@ -727,7 +726,7 @@ class SettingsMixin:
         custom_var = tk.StringVar(value=cur)
 
         card = self._settings_card(parent, "표시 형식")
-        left, right = self._settings_row(card, "[ ]", "SRT에 적는 형식",
+        left, right = self._settings_row(card, "brackets", "SRT에 적는 형식",
                                          None)
         seg = Segmented(left, presets + [("직접 입력", "custom")], mode, lambda: _apply())
         seg.configure(bg=BG2)
@@ -773,14 +772,14 @@ class SettingsMixin:
     def _build_storage_section(self, parent):
         self._settings_title(parent, "저장 공간", section="storage")
         card = self._settings_card(parent, "자동 백업")
-        _, right = self._settings_row(card, "↺", "자동 백업",
+        _, right = self._settings_row(card, "restore", "자동 백업",
                                       "갑자기 꺼져도 다음 실행 때 복구")
         self._opt_toggle(right, "backup_enabled")
-        _, right = self._settings_row(card, "⏱", "백업 간격", None)
+        _, right = self._settings_row(card, "clock", "백업 간격", None)
         iv = tk.StringVar(value=str(self._opt("backup_minutes")))
         Segmented(right, [("1분", "1"), ("3분", "3"), ("5분", "5"), ("10분", "10")], iv,
                   lambda: self._set_opt("backup_minutes", int(iv.get()))).pack()
-        _, right = self._settings_row(card, "▤", "백업 파일", None)
+        _, right = self._settings_row(card, "archive", "백업 파일", None)
         size_lbl = tk.Label(right, text="", bg=BG2, fg=FG_DIM, font=(theme.FONT_FAMILY, 9))
         size_lbl.pack(side="left", padx=(0, 10))
 
@@ -806,7 +805,7 @@ class SettingsMixin:
     def _build_export_section(self, parent):
         self._settings_title(parent, "내보내기", section="export")
         card = self._settings_card(parent)
-        left, right = self._settings_row(card, "→", "저장할 폴더", None)
+        left, right = self._settings_row(card, "folder", "저장할 폴더", None)
         mode = tk.StringVar(value=self._opt("export_dir_mode"))
         Segmented(left, [("매번 묻기", "ask"), ("SRT와 같은 폴더", "same"), ("지정한 폴더", "fixed")],
                   mode, lambda: _changed()).pack(anchor="w", pady=(10, 0))
@@ -831,7 +830,7 @@ class SettingsMixin:
             slide(folder, mode.get() == "fixed", animate=animate, fill="x", pady=(10, 0))
         _changed(animate=False)
 
-        _, right = self._settings_row(card, "▣", "srts 폴더에 모아 저장",
+        _, right = self._settings_row(card, "archive", "srts 폴더에 모아 저장",
                                       "고른 위치 안에 srts 폴더를 만들어 저장")
         self._opt_toggle(right, "export_subfolder")
 

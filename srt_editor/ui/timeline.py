@@ -530,7 +530,10 @@ class TimelineMixin:
                     x, ty = x1 + 7, ln_top + LANE_H // 2 - 1
                     right = x2 - 5
                     text = self.subtitles[i].get("text", "").replace("\n", " ").strip()
-                    for part, f, ink in ((spk or "미지정", font_b, _mix(fill, "#FFFFFF", 0.25)), (text, font, "#ECECEC")):
+                    parts = [(spk or "미지정", font_b, _mix(fill, "#FFFFFF", 0.25)), (text, font, "#ECECEC")]
+                    if text and font_b.getlength(parts[0][0]) + 4 + font.getlength(text[:3]) > right - x:
+                        parts = parts[1:]   # 좁으면 이름 대신 자막 (화자는 색으로 구분)
+                    for part, f, ink in parts:
                         part = _fit_block_text(part, f, right - x)
                         if not part:
                             break
