@@ -380,14 +380,17 @@ def narrow_window_hides_shortcut_buttons_and_restores_them(app):
     load_sample(app, n=4)
     names = lambda: [w.itemcget("label", "text") for w in app._tb_frame.pack_slaves() if hasattr(w, "set_on")]
     app.geometry("1280x800"); pump(0.5)
-    expect("잘라내기" in names() and "다른 이름으로" in names(), names())
+    expect("실행 취소" in names() and "다른 이름으로" in names(), names())
+    expect("잘라내기" not in names() and "붙여넣기" not in names(), "우클릭 메뉴·단축키로만")
+    app.subtitles[0]["_check"], app.subtitles[1]["speaker"] = True, ""   # 남은 작업 버튼까지 보일 때
+    app._update_count()
     app.geometry("900x700"); pump(0.5)
     expect(app._toolbar_need() <= app._tb_frame.winfo_width(), "좁아도 툴바가 넘치지 않음")
-    expect("잘라내기" not in names() and "설정" in names() and "내보내기" in names(), names())
+    expect("다른 이름으로" not in names() and "설정" in names() and "내보내기" in names(), names())
     app.geometry("1280x800"); pump(0.5)
-    expect("잘라내기" in names() and "다른 이름으로" in names(), f"넓히면 되살아남: {names()}")
+    expect("실행 취소" in names() and "다른 이름으로" in names(), f"넓히면 되살아남: {names()}")
     order = names()
-    expect(order.index("붙여넣기") < order.index("자동 자막") and order.index("저장") < order.index("다른 이름으로")
+    expect(order.index("다시 실행") < order.index("자동 자막") and order.index("저장") < order.index("다른 이름으로")
            < order.index("실행 취소"), f"원래 자리로: {order}")
 
 

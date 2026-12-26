@@ -43,7 +43,7 @@ def context_keys_follow_what_you_are_doing(app):
     pb.focus_force()
     pump(0.05)
     pb.event_generate("<KeyPress-Shift_L>")
-    expect(("Shift+드래그", "레이어만 옮기기") in app._ctx_keys_shown and
+    expect(("Shift+드래그", "줄만 옮기기") in app._ctx_keys_shown and
            ("Shift+↑↓", "이전·다음 경계로") in app._ctx_keys_shown, f"타임라인 Shift ({app._ctx_keys_shown})")
     pb.event_generate("<KeyRelease-Shift_L>")
     pb.event_generate("<KeyPress-Control_L>")

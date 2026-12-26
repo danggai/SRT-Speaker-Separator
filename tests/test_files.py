@@ -30,7 +30,7 @@ def open_srt_counts_unassigned(app):
     load_sample(app, tagged_every=2)
     n = sum(1 for s in app.subtitles if not s["speaker"])
     expect(n > 0, "미지정 줄이 있어야 하는 샘플")
-    expect(f"미지정 {n}개" in app.lbl_count.cget("text"), app.lbl_count.cget("text"))
+    expect(f"미지정 {n}줄" in app.lbl_count.cget("text"), app.lbl_count.cget("text"))
 
 
 def open_invalid_file_reports_error_and_keeps_state(app):
@@ -53,8 +53,9 @@ def open_srt_restores_meta_speaker_order_colors_lanes(app):
     wait_until(lambda: len(app.subtitles) == 12, 5)
     eq(app.speakers, ["준호", "민지", "빈화자"], "저장된 화자 순서와 사용 안 한 화자")
     eq(app._speaker_color("민지"), "#123456", "지정한 화자 색")
-    eq(app._wf_manual_lanes, 3, "레이어 수")
-    eq([s.get("_lane") for s in app.subtitles[:6]], [0, 1, 2, 0, 1, 2], "자막별 레이어")
+    app._pb_redraw()
+    eq(app._wf_num_lanes, 3, "타임라인 줄 수")
+    eq([s.get("_lane") for s in app.subtitles[:6]], [None, 1, 2, None, 1, 2], "옛 파일: 아래 줄로 옮긴 것만 복원")
 
 
 def open_srt_ignores_malformed_meta_values(app):
@@ -65,9 +66,9 @@ def open_srt_ignores_malformed_meta_values(app):
     app._open_paths([str(p)])
     wait_until(lambda: len(app.subtitles) == 6, 5)
     eq(app.speakers[:2], ["민지", "준호"], "이상한 값은 건너뛰고 중복은 합침")
-    eq(app._wf_manual_lanes, 1, "깨진 레이어 수는 1")
     expect(isinstance(app.speaker_colors, dict), "화자 색 정보가 dict가 아님")
     app._pb_redraw()
+    eq(app._wf_num_lanes, 2, "깨진 줄 정보는 무시")
     app._render_speakers()
 
 
@@ -351,8 +352,15 @@ def _read_plain(path):
 def export_same_folder_per_speaker_and_untagged(app):
     p = load_sample(app, tagged_every=3)
     app._set_opt("export_dir_mode", "same")
-    app.export()
     d = p["dir"]
+    for ans, sel in ((None, 0), (True, 1)):   # 취소 / 그 줄로 가기
+        ctx.answers["askyesnocancel"] = ans
+        app._select_row(0, seek=False)
+        app.export()
+        eq((app._selected_row_idx, len(list(d.glob("*.srt")))), (sel, 1), f"미지정 줄 확인에서 {ans}")
+    expect("16줄" in ctx.msgs[-1][2], ctx.msgs[-1])
+    ctx.answers["askyesnocancel"] = False     # 그대로 내보내기
+    app.export()
     names = sorted(f.name for f in d.glob("*.srt"))
     expect({"민지.srt", "준호.srt", "sample_untagged.srt", "sample.srt"} <= set(names), f"만들어진 파일: {names}")
     mj = (d / "민지.srt").read_text(encoding="utf-8")

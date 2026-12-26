@@ -12,7 +12,7 @@ class SearchMixin:
     """자막 목록 위에 떠 있는 검색 창."""
 
     def _build_search_bar(self, parent, before):
-        bar = tk.Frame(parent, bg=BG2, highlightthickness=1, highlightbackground="#3A3A48")
+        bar = tk.Frame(parent, bg=BG2, highlightthickness=1, highlightbackground="#4A4A4A")
         self._search_bar, self._search_before = bar, before
         self._search_var = tk.StringVar()
         self._search_hits, self._search_starts = [], []
@@ -48,7 +48,7 @@ class SearchMixin:
         self._replace_entry = rep
         for text, cmd, tip in (("바꾸기", self._replace_one, "이 줄만 바꾸고 다음으로  [Enter]"),
                                ("모두 바꾸기", self._replace_all, "일치하는 곳 모두  [Shift+Enter]")):
-            b = flat_button(bar, text, cmd, bg=BG3, hover="#33333C", padx=10, pady=2)
+            b = flat_button(bar, text, cmd, bg=BG3, hover="#404040", padx=10, pady=2)
             b.pack(side="left", padx=(6, 0))
             Tooltip(b, tip, delay=400)
 

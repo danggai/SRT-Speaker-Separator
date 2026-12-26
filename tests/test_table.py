@@ -317,10 +317,9 @@ def alt_arrows_move_one_word_across_split(app):
 
 def split_keeps_layer_of_original(app):
     load_sample(app)
-    app._wf_add_layer()      # 레이어가 2개 이상이어야 1번 레이어가 유효해요
     app.subtitles[2]["_lane"] = 1
     app.split_subtitle_at(2, 6.0)
-    eq(app.subtitles[3].get("_lane"), 1, "뒷부분도 같은 레이어")
+    eq(app.subtitles[3].get("_lane"), 1, "뒷부분도 같은 줄")
 
 
 def split_uses_word_gaps_merge_and_save_keep_them(app):
@@ -695,3 +694,95 @@ def search(app):
 @test
 def scrolling_and_sizes(app):
     steps(large_file_virtual_scroll, scrollbar_thumb_tracks_position, window_resize_keeps_rows_filled, empty_state_has_no_errors, header_drag_resizes_columns_within_limits)
+
+
+@test
+def fast_scroll_and_resize_draw_once(app):
+    """몰린 휠은 한 번만 그리고, 창 폭을 바꿀 때 빠르게 옮긴 결과가 전부 다시 배치한 것과 같아야 해요."""
+    load_sample(app, n=80)
+    app._select_row(2, seek=False)
+    pump(0.3)
+    calls, fill = [], app._fill_slots
+    app._fill_slots = lambda *a, **k: (calls.append(1), fill(*a, **k))[1]
+    try:
+        for _ in range(30):
+            app._vscroll_later((app._vscroll_top if app._vscroll_want is None else app._vscroll_want) + 1)
+        pump(0.2)
+    finally:
+        del app._fill_slots
+    eq((app._vscroll_top, len(calls)), (30, 1), "마지막 위치만 한 번 그림")
+    app._vscroll_to(0)
+
+    def layout():
+        c = app.canvas
+        return {(s, k): c.coords(f"s{s}{k}") for s, di in enumerate(app._slot_data) if 0 <= di < 80
+                for k in ("psel", "pselt", "ptA", "ptB", "txt", "tlbl", "bar") if c.itemcget(f"s{s}{k}", "state") == "normal"
+                } | {"box": c.coords("s2box"), "hit": [wi.get("pill_x") for wi in app._slot_widgets]}
+    try:
+        for w in (1180, 1040, 1230):
+            app.geometry(f"{w}x800")
+            pump(0.3)
+            fast = layout()
+            for wi in app._slot_widgets:
+                wi["_paint"].update(geom=None, pills=None, box=None, text=None)
+            app._fill_slots(app._vscroll_top)
+            eq(fast, layout(), f"폭 {w}")
+    finally:
+        app.geometry("1280x800")
+        pump(0.3)
+
+
+@test
+def fast_scroll_and_window_drag_draw_once(app):
+    from harness import pump
+    load_sample(app, n=200, with_wav=True)
+    app.geometry("1200x820")
+    pump(0.4)
+    calls = {"_fill_slots": 0, "_pb_redraw": 0, "_relayout": 0}
+    real = {k: getattr(app, k) for k in calls}
+
+    def count(k):
+        def f(*a, **kw):
+            calls[k] += 1
+            return real[k](*a, **kw)
+        return f
+    for k in calls:
+        setattr(app, k, count(k))
+    try:
+        c, p = app.canvas, app._pb_canvas
+        for _ in range(20):
+            c.event_generate("<MouseWheel>", delta=-120, x=300, y=100, when="tail",
+                             rootx=c.winfo_rootx() + 300, rooty=c.winfo_rooty() + 100)
+        pump(0.2)
+        eq((app._vscroll_top, app._slot_data[0], calls["_fill_slots"]), (20, 20, 1), "휠 20칸을 한 번에 그림")
+        app._vscroll_cmd("scroll", "2", "units")
+        app._vscroll_cmd("scroll", "-1", "units")
+        pump(0.1)
+        eq(app._vscroll_top, 21, "예약된 위치에서 이어서 움직임")
+        app._wf_zoom, app._wf_offset = 10.0, 0.0
+        app._pb_redraw()
+        calls["_pb_redraw"] = 0
+        for _ in range(10):
+            p.event_generate("<MouseWheel>", delta=-120, x=300, y=60, when="tail",
+                             rootx=p.winfo_rootx() + 300, rooty=p.winfo_rooty() + 60)
+        pump(0.2)
+        eq(calls["_pb_redraw"], 1, "타임라인도 한 번만 그림")
+        near(app._wf_offset, 10 * 0.003, 1e-6, "움직인 거리는 그대로")
+
+        app._mouse_held, app._RESIZE_WAIT = (lambda: True), 500
+        calls["_relayout"] = 0
+        for k in range(1, 9):
+            app.geometry(f"{1200 - 20 * k}x{820 - 10 * k}")
+            app.update()
+        expect(calls["_relayout"] <= 1, f"끄는 동안은 다시 배치하지 않음 {calls}")
+        pump(0.9)
+        eq((app._root_box.winfo_width(), app._root_box.winfo_height()), (1040, 740), "멈추면 창에 맞춤")
+        eq(p.winfo_rooty() + p.winfo_height() <= app.winfo_rooty() + 740, True, "타임라인이 창 안에 있음")
+        app._mouse_held = lambda: False
+        app.geometry("1200x820")
+        app.update()
+        eq(app._root_box.winfo_width(), 1200, "최대화처럼 한 번에 바뀔 땐 바로 맞춤")
+    finally:
+        for k in (*calls, "_mouse_held", "_RESIZE_WAIT"):
+            app.__dict__.pop(k, None)
+        app._wf_zoom, app._wf_offset = 1.0, 0.0

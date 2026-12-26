@@ -1,7 +1,7 @@
-"""타임라인: 레이어·이동(seek)·자막 블록 드래그와 크기 조절·확대·볼륨·재생."""
+"""타임라인: 자막 줄·이동(seek)·자막 블록 드래그와 크기 조절·확대·볼륨·재생."""
 import re
 
-from harness import (steps, Ev, Skip, app_key, cfg, ctx, eq, expect, fresh_dir, load_sample, near, pump, sample_subs, test,
+from harness import (steps, Ev, Skip, app_key, cfg, ctx, eq, expect, fresh_dir, load_sample, near, pump, sample_subs, test, ts,
                      wait_until, write_srt_file)
 
 
@@ -37,57 +37,72 @@ def secs(ts_text):
     return parse_srt_time(a), parse_srt_time(b)
 
 
-# ───────── 레이어 ─────────
-def layers_add_remove_limits(app):
-    load_sample(app)
-    eq(app._wf_manual_lanes, 1)
-    for _ in range(10):
-        app._wf_add_layer()
-    eq(app._wf_manual_lanes, app._WF_ABS_MAX_LANES, "레이어는 상한까지만")
-    for _ in range(10):
-        app._wf_remove_layer()
-    eq(app._wf_manual_lanes, 1, "레이어는 최소 1개")
-
-
-def layers_assigned_for_overlapping_subtitles(app):
-    d = fresh_dir()
-    subs = [{"timestamp": "00:00:01,000 --> 00:00:05,000", "text": "a", "speaker": ""},
-            {"timestamp": "00:00:02,000 --> 00:00:06,000", "text": "b", "speaker": ""},
-            {"timestamp": "00:00:03,000 --> 00:00:07,000", "text": "c", "speaker": ""},
-            {"timestamp": "00:00:08,000 --> 00:00:09,000", "text": "d", "speaker": ""}]
-    p = write_srt_file(d / "ov.srt", subs)
+# ───────── 자막 줄 ─────────
+def _open_overlaps(app, spans):
+    """[(시작, 끝)] 자막을 연다."""
+    subs = [{"timestamp": f"{ts(a)} --> {ts(b)}", "text": f"t{i}", "speaker": ""} for i, (a, b) in enumerate(spans)]
+    p = write_srt_file(fresh_dir() / "ov.srt", subs)
     app._open_paths([str(p)])
-    wait_until(lambda: len(app.subtitles) == 4, 5)
-    for _ in range(2):
-        app._wf_add_layer()
-    for sub in app.subtitles:
-        sub.pop("_lane", None)
-    lanes, n = app._compute_subtitle_lanes(app._ts_cache)
-    eq(n, 3, "레이어 수")
-    eq(sorted(lanes[i] for i in (0, 1, 2)), [0, 1, 2], "겹친 3개는 서로 다른 레이어")
-    eq(lanes[3], 0, "겹치지 않으면 빈 첫 레이어")
-    app._wf_remove_layer()
-    app._wf_remove_layer()
-    lanes, n = app._compute_subtitle_lanes(app._ts_cache)
-    eq(set(lanes.values()), {0}, "레이어가 1개면 모두 같은 레이어(겹쳐 그려짐)")
+    wait_until(lambda: len(app.subtitles) == len(spans), 5)
+    app._pb_redraw()
+    return p
+
+
+def overlapping_subtitles_go_to_second_row(app):
+    _open_overlaps(app, [(1, 5), (4, 7), (7, 8), (9, 12), (11, 13)])
+    eq(app._wf_num_lanes, 2, "두 줄이 기본")
+    eq([app._wf_lanes[i] for i in range(5)], [0, 1, 0, 0, 1], "겹친 자막만 아래 줄 (맞닿은 건 겹침 아님)")
+    eq([i for i, _, _ in app._wf_overlaps], [1, 4], "겹친 곳")
+    expect(all("_lane" not in s for s in app.subtitles), "자동 배치는 자막에 저장하지 않음")
+    app._select_row(0, seek=False)
+    app._goto_next_overlap()
+    eq(app._selected_row_idx, 1)
+    app._goto_next_overlap()
+    eq(app._selected_row_idx, 4)
+    app._goto_next_overlap()
+    eq(app._selected_row_idx, 1, "끝이면 처음으로")
+    app._set_sub_edge(0, "e", 3.5)
+    app._pb_redraw()
+    eq((app._wf_lanes[1], len(app._wf_overlaps)), (0, 1), "겹침이 풀리면 첫 줄로 돌아옴")
+
+
+def rows_grow_only_for_simultaneous_overlaps(app):
+    _open_overlaps(app, [(1, 5), (2, 6), (3, 7), (8, 9)])
+    eq(app._wf_num_lanes, 3, "셋이 동시에 겹치면 세 줄")
+    eq([app._wf_lanes[i] for i in range(4)], [0, 1, 2, 0])
+    _open_overlaps(app, [(1, 9)] * 9)
+    eq(app._wf_num_lanes, app._WF_ABS_MAX_LANES, "상한까지만")
+    _open_overlaps(app, [(1, 2), (3, 4)])
+    eq(app._wf_num_lanes, 2, "다른 파일을 열면 다시 두 줄")
+    eq(app._wf_overlaps, [])
+
+
+def moved_subtitle_keeps_row_and_pushes_overlapped(app):
+    _open_overlaps(app, [(1, 5), (4, 7), (9, 12)])
+    app.subtitles[1]["_lane"] = 0
+    app._wf_lanes_src = None
+    app._pb_redraw()
+    eq((app._wf_lanes[0], app._wf_lanes[1]), (1, 0), "옮긴 자막이 자리를 지키고 겹친 자막이 비켜남")
 
 
 def layers_saved_in_file_and_restored(app):
     p = load_sample(app)
-    app._wf_add_layer()
-    app._wf_add_layer()
     app.subtitles[3]["_lane"] = 2
+    app._wf_lanes_src = None
+    app._pb_redraw()
     app._unsaved = True
     app.save_file()
     from srt_editor import srt_io
     meta = srt_io.read_srt_meta(str(p["srt"]))
     eq(meta["lanes"], 3)
-    eq(meta["sub_lanes"][3], 2)
+    eq(meta["sub_lanes"], [None] * 3 + [2] + [None] * 20, "직접 옮긴 자막만 기록")
     app._close_to_home()
     app._open_paths([str(p["srt"])])
     wait_until(lambda: len(app.subtitles) == 24, 5)
-    eq(app._wf_manual_lanes, 3, "레이어 수 복원")
-    eq(app.subtitles[3]["_lane"], 2, "자막별 레이어 복원")
+    app._pb_redraw()
+    eq(app._wf_num_lanes, 3, "줄 수 복원")
+    eq(app.subtitles[3]["_lane"], 2, "옮긴 줄 복원")
+    expect("_lane" not in app.subtitles[2], "나머지는 자동 배치")
 
 
 # ───────── 이동(seek) ─────────
@@ -197,15 +212,14 @@ def lock_timeline_option_blocks_dragging(app):
 
 def shift_drag_changes_layer_only(app):
     with_media(app)
-    app._wf_add_layer()
     pump(0.2)
     old = app.subtitles[2]["timestamp"]
     x, y = pb_xy(app, 2)
     drag(app, x, y, x + 50, y + app._WF_LANE_H, state=0x1)
     eq(app.subtitles[2]["timestamp"], old, "Shift 드래그는 시간을 바꾸지 않음")
-    eq(app.subtitles[2].get("_lane"), 1, "아래 레이어로 이동")
+    eq(app.subtitles[2].get("_lane"), 1, "아래 줄로 이동")
     app._undo()
-    expect(app.subtitles[2].get("_lane", 0) == 0, "실행 취소로 원래 레이어")
+    expect(app.subtitles[2].get("_lane", 0) == 0, "실행 취소로 원래 줄")
 
 
 def drag_works_without_media_using_subtitle_span(app):
@@ -229,6 +243,8 @@ def overlapping_subtitles_cycle_selection_on_repeated_click(app):
     p = write_srt_file(d / "cyc.srt", subs)
     app._open_paths([str(p)])
     wait_until(lambda: len(app.subtitles) == 2, 5)
+    app.subtitles[0]["_lane"] = app.subtitles[1]["_lane"] = 0   # 한 줄에 겹쳐 놓인 경우
+    app._wf_lanes_src = None
     app._pb_redraw()
     x, y = pb_xy(app, 1)
     picks = []
@@ -412,9 +428,10 @@ def playhead_move_does_not_relayout_window(app):
     finally:
         del app.update_idletasks
     eq(len(calls), 0, "재생헤드만 움직였는데 창 배치를 다시 계산함")
-    app._wf_add_layer()
+    app.subtitles[0]["_lane"] = 2
+    app._wf_lanes_src = None
     app._pb_redraw()
-    eq(int(float(app._pb_canvas.cget("height"))), app._PB_BASE_CANVAS_H + app._WF_LANE_H, "레이어를 늘리면 높이도 늘어남")
+    eq(int(float(app._pb_canvas.cget("height"))), app._PB_BASE_CANVAS_H + 2 * app._WF_LANE_H, "줄이 늘면 높이도 늘어남")
 
 
 def key_hint_badges_cover_timeline_buttons(app):
@@ -433,8 +450,6 @@ def redraw_variants_do_not_fail(app):
     app._pb_redraw()                              # 아무것도 없음
     load_sample(app)
     app._pb_redraw()                              # 자막만
-    app._wf_add_layer()
-    app._wf_add_layer()
     app._wf_zoom_in()
     app._wf_offset = 0.4
     app._pb_redraw()
@@ -471,7 +486,8 @@ def edited_text_shows_on_timeline_right_away(app):
 
 @test
 def layers(app):
-    steps(layers_add_remove_limits, layers_assigned_for_overlapping_subtitles, layers_saved_in_file_and_restored)
+    steps(overlapping_subtitles_go_to_second_row, rows_grow_only_for_simultaneous_overlaps,
+          moved_subtitle_keeps_row_and_pushes_overlapped, layers_saved_in_file_and_restored)
 
 
 @test

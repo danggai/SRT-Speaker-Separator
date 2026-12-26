@@ -268,11 +268,11 @@ class TranscribeMixin:
 
         btn_row = tk.Frame(footer, bg=BG)
         btn_row.pack(fill="x", padx=24, pady=(12, 14))
-        flat_button(btn_row, "세부 설정", _more, bg=BG3, hover="#33333C",
+        flat_button(btn_row, "세부 설정", _more, bg=BG3, hover="#404040",
                     font=(theme.FONT_FAMILY, 10), padx=18, pady=8).pack(side="left")
-        flat_button(btn_row, "생성 시작", _start, bg=ACCENT, fg="white", hover="#AE96E2",
+        flat_button(btn_row, "생성 시작", _start, bg=ACCENT, fg="white", hover="#9A80C8",
                     font=(theme.FONT_FAMILY, 10, "bold"), padx=22, pady=8).pack(side="right")
-        flat_button(btn_row, "취소", win.destroy, bg=BG3, hover="#33333C",
+        flat_button(btn_row, "취소", win.destroy, bg=BG3, hover="#404040",
                     font=(theme.FONT_FAMILY, 10), padx=18, pady=8).pack(side="right", padx=(0, 8))
         present_dialog(win, self)
 
@@ -656,7 +656,7 @@ class TranscribeMixin:
             new_var.set("")
             _refresh()
         entry.bind("<Return>", _add)
-        flat_button(add_row, "추가", _add, bg=ACCENT, fg="white", hover="#AE96E2",
+        flat_button(add_row, "추가", _add, bg=ACCENT, fg="white", hover="#9A80C8",
                     font=(theme.FONT_FAMILY, 10, "bold"), padx=18, pady=6).pack(side="left", padx=(8, 0))
 
         def _delete(*_):
@@ -667,7 +667,7 @@ class TranscribeMixin:
             for w in [items[i] for i in sel if i < len(items)]:
                 self._remove_proper_noun(w)
             _refresh()
-        flat_button(del_row, "선택 삭제", _delete, bg=BG3, hover="#33333C", padx=14, pady=5).pack(side="left")
+        flat_button(del_row, "선택 삭제", _delete, bg=BG3, hover="#404040", padx=14, pady=5).pack(side="left")
 
         def _delete_all(*_):
             if not self._proper_nouns:
@@ -688,7 +688,7 @@ class TranscribeMixin:
                     pass
             win.destroy()
         win.protocol("WM_DELETE_WINDOW", _close)
-        flat_button(foot, "닫기", _close, bg=BG3, hover="#33333C", font=(theme.FONT_FAMILY, 10),
+        flat_button(foot, "닫기", _close, bg=BG3, hover="#404040", font=(theme.FONT_FAMILY, 10),
                     padx=22, pady=7).pack(side="right")
         present_dialog(win, self)
         entry.focus_set()

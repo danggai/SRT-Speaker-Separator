@@ -50,11 +50,11 @@ from .theme import (
     _pick_font,
 )
 from .version import APP_VERSION, GITHUB_TAGS_URL, fetch_latest_version, is_newer
-from .widgets import Tooltip, flat_button, rounded_rect_image
+from .widgets import Tooltip, flat_button, line_icon, rounded_rect_image
 
 
-_BADGE_BG = "#2B2838"   # 단축키 배지 배경
-_BADGE_FG = "#CFC7EE"   # 단축키 배지 글자
+_BADGE_BG = "#3E3A48"   # 단축키 배지 배경
+_BADGE_FG = "#E4DEEF"   # 단축키 배지 글자
 
 
 class SRTEditor(
@@ -300,7 +300,7 @@ class SRTEditor(
             font=(theme.FONT_FAMILY, 10, "bold"),
             borderwidth=0, relief="flat", padding=(12, 6))
         style.map("Accent.TButton",
-            background=[("active", "#7B5FB4"), ("pressed", "#5B3F94")])
+            background=[("active", "#6F569C"), ("pressed", "#5F4A85")])
 
         style.configure("Ghost.TButton",
             background=BG2, foreground=FG,
@@ -329,7 +329,7 @@ class SRTEditor(
             font=(theme.FONT_FAMILY, 14, "bold"),
             borderwidth=0, relief="flat", padding=(12, 6))
         style.map("MediaPlay.TButton",
-            background=[("active", "#7B5FB4")])
+            background=[("active", "#6F569C")])
 
         style.configure("Danger.TButton",
             background="#2A1A2A", foreground="#FF6B8A",
@@ -365,10 +365,16 @@ class SRTEditor(
     # ── UI 구성 ───────────────────────────────
     def _build_ui(self):
         # 상단 툴바 — Vrew처럼 아이콘(위) + 이름(아래) 버튼, 기능 묶음 사이 구분선
-        TB_BG, TB_HOVER = "#202024", "#2E2E36"
+        TB_BG, TB_HOVER = "#2B2B2B", "#3A3A3A"
+        # 창 내용 전체를 담는 칸: 창 크기를 끄는 동안 배치를 미루려고 따로 둠
+        root = self._root_box = tk.Frame(self, bg=BG)
+        root.pack_propagate(False)
+        root.place(x=0, y=0)
+        self.bind("<Configure>", self._on_window_resize, add=True)
+
         top = tk.Frame(self, bg=TB_BG)
-        top.pack(fill="x")
-        tk.Frame(self, bg=BORDER, height=1).pack(fill="x")
+        top.pack(in_=root, fill="x")
+        tk.Frame(self, bg=BORDER, height=1).pack(in_=root, fill="x")
         self._top_bar = top   # 업데이트 배지 삽입용
         self._tb_btns = {}    # 이름 → 툴바 버튼 (튜토리얼 강조용)
         self._tb_icons = {}   # 이름 → 툴바 아이콘 캔버스 (단축키·저장 표시)
@@ -384,19 +390,19 @@ class SRTEditor(
         _ifont = tkfont.Font(self, family=theme.FONT_FAMILY, size=15)
         _lfont = tkfont.Font(self, family=theme.FONT_FAMILY, size=8)
         _hfont = tkfont.Font(self, family=theme.FONT_FAMILY, size=7)
+        _ICON = round(_ifont.metrics("linespace") * 0.75)   # 선 아이콘 크기
         _ICON_H = _ifont.metrics("linespace") + 10   # 위쪽 얇은 줄은 단축키 배지 자리
         _TB_H = _ICON_H + _lfont.metrics("linespace") + 9
 
         def _tool(icon, label, cmd, tip, side="left", bg=TB_BG, hover=TB_HOVER,
                   fg=FG_DIM, fg_hover=FG):
             """아이콘 + 이름을 세로로 둔 툴바 버튼 (둥근 모서리 배경, set_on으로 켜짐 표시)."""
-            w = max(_ifont.measure(icon) + 24, _lfont.measure(label) + 16)
+            w = max(_ICON + 24, _lfont.measure(label) + 16)
             cv = tk.Canvas(top, width=w, height=_TB_H, bg=TB_BG, highlightthickness=0,
                            cursor="hand2")
             cv.pack(side=side, padx=1, pady=5)
             cv.create_image(0, 0, anchor="nw", tags="box")
-            cv.create_text(0, 0, text=icon, fill=fg_hover if bg == TB_BG else fg,
-                           font=_ifont, tags="icon")
+            cv.create_image(0, 0, image=line_icon(icon, _ICON, fg_hover if bg == TB_BG else fg), tags="icon")
             cv.create_text(0, 0, text=label, fill=fg, font=_lfont, tags="label")
             cv.create_rectangle(0, 0, 0, 0, fill=_BADGE_BG, outline="", state="hidden",
                                 tags="hintbg")
@@ -454,9 +460,9 @@ class SRTEditor(
 
             def _set_label(new_icon, new_label, new_tip, icon_fg=None):
                 nonlocal w
-                w = max(_ifont.measure(new_icon) + 24, _lfont.measure(new_label) + 16)
+                w = max(_ICON + 24, _lfont.measure(new_label) + 16)
                 cv.configure(width=w)
-                cv.itemconfigure("icon", text=new_icon, fill=icon_fg or (fg_hover if bg == TB_BG else fg))
+                cv.itemconfigure("icon", image=line_icon(new_icon, _ICON, icon_fg or (fg_hover if bg == TB_BG else fg)))
                 cv.itemconfigure("label", text=new_label)
                 tt._text = new_tip
                 _layout()
@@ -479,52 +485,58 @@ class SRTEditor(
             return cv
 
         def _sep(side="left"):
-            f = tk.Frame(top, bg="#34343C", width=1)
+            f = tk.Frame(top, bg="#414141", width=1)
             f.pack(side=side, fill="y", padx=6, pady=12)
             return f
 
         tk.Frame(top, bg=TB_BG, width=6).pack(side="left")
-        _tool("📂", "열기", self.open_file, "자막 또는 음성/영상 열기  [Ctrl+O]")
-        _tool("💾", "저장", self.save_file, "저장  [Ctrl+S]")
-        save_as = _tool("🗂", "다른 이름으로", self.save_file_as, "다른 이름으로 저장  [Ctrl+Shift+S]")
-        _sep()
-        _tool("↩", "실행 취소", self._undo, "실행 취소  [Ctrl+Z]")
-        _tool("↪", "다시 실행", self._redo, "다시 실행  [Ctrl+Y]")
-        sep_cut = _sep()
-        cut = _tool("✂", "잘라내기", lambda: self._on_cut(None), "선택한 자막 잘라내기  [Ctrl+X]")
-        paste = _tool("📋", "붙여넣기", lambda: self._on_paste(None), "붙여넣기  [Ctrl+V]")
+        _tool("open", "열기", self.open_file, "자막 또는 음성/영상 열기  [Ctrl+O]")
+        _tool("save", "저장", self.save_file, "저장  [Ctrl+S]")
+        save_as = _tool("save_as", "다른 이름으로", self.save_file_as, "다른 이름으로 저장  [Ctrl+Shift+S]")
+        sep_undo = _sep()
+        undo = _tool("undo", "실행 취소", self._undo, "실행 취소  [Ctrl+Z]")
+        redo = _tool("redo", "다시 실행", self._redo, "다시 실행  [Ctrl+Y]")
         # 창이 좁으면 단축키가 있는 버튼부터 숨김 (앞 묶음부터)
-        self._tb_collapse = [[sep_cut, cut, paste], [save_as]]
+        self._tb_collapse = [[save_as], [sep_undo, undo, redo]]
         self._tb_hidden = []
         _sep()
-        _tool("🎤", "자동 자막", self._open_auto_transcribe, "음성을 인식해 자막 새로 만들기")
-        _tool("🎙", "화자 분석", self._on_diarize_button, "화자 자동 분석")
+        _tool("caption", "자동 자막", self._open_auto_transcribe, "음성을 인식해 자막 새로 만들기")
+        _tool("speakers", "화자 분석", self._on_diarize_button, "화자 자동 분석")
         self._tb_btns["화자 분석"].bind("<Button-3>", lambda e: self._open_diarize_dialog())
-        _tool("✏", "자막 교정", self._open_correction_dialog, "잘못 인식된 표기 찾아서 고치기")
-        _tool("🎬", "영상", self._toggle_video, "영상 창 열기/닫기  [V]")
+        _tool("pen", "자막 교정", self._open_correction_dialog, "잘못 인식된 표기 찾아서 고치기")
+        _tool("video", "영상", self._toggle_video, "영상 창 열기/닫기  [V]")
         _sep()
-        _tool("⌂", "홈으로", self._close_to_home, "파일 닫고 처음 화면으로")
+        _tool("home", "홈으로", self._close_to_home, "파일 닫고 처음 화면으로")
 
         # 오른쪽 끝부터: 내보내기(강조) → 설정 → 미지정 카운터
         tk.Frame(top, bg=TB_BG, width=6).pack(side="right")
-        # 내보내기는 진한 보라 바탕으로 강조
-        self._export_btn = _tool("📤", "내보내기", self.export, "화자별 자막 내보내기",
-                                 side="right", bg="#7457B8", hover="#8266C4",
-                                 fg="white", fg_hover="white")
-        _tool("⚙", "설정", self._open_settings, "설정", side="right")
-        _tool("⌨", "단축키", self._toggle_key_hints, "버튼에 단축키 표시 켜기/끄기", side="right")
+        # 내보내기는 밝은 바탕으로 강조
+        self._export_btn = _tool("export", "내보내기", self.export, "화자별 자막 내보내기",
+                                 side="right", bg="#DCDCDC", hover="#FFFFFF",
+                                 fg="#161616", fg_hover="#161616")
+        _tool("settings", "설정", self._open_settings, "설정", side="right")
+        _tool("keys", "단축키", self._toggle_key_hints, "버튼에 단축키 표시 켜기/끄기", side="right")
         _sep(side="right")
 
-        # 미지정 카운터
-        self.lbl_count = tk.Label(top, text="", bg=TB_BG,
-                                  fg="#FF9A5C", cursor="hand2",
-                                  font=(theme.FONT_FAMILY, 9))
+        # 남은 작업: 확인 필요·미지정 줄 (누르면 그 줄로)
+        def _todo_button(cmd):
+            lb = tk.Label(top, text="", bg=TB_BG, fg=FG, cursor="hand2", padx=10, pady=4, bd=0,
+                          highlightthickness=1, highlightbackground=TB_BG, font=(theme.FONT_FAMILY, 9))
+            lb.bind("<Button-1>", lambda e: cmd())
+            lb.bind("<Enter>", lambda e: lb.todo and lb.configure(bg="#454545"))
+            lb.bind("<Leave>", lambda e: lb.todo and lb.configure(bg="#353535"))
+            lb.todo = False
+
+            def set_todo(text, todo):
+                """남은 줄이 있으면 버튼 모양, 없으면 흐린 글자."""
+                lb.todo = todo
+                lb.configure(text=text, bg="#353535" if todo else TB_BG, fg=FG if todo else FG_DIM,
+                             highlightbackground="#5A5A5A" if todo else TB_BG)
+            lb.set_todo = set_todo
+            return lb
+        self.lbl_count = _todo_button(self._goto_next_unassigned)
         self.lbl_count.pack(side="right", padx=(0, 4), pady=8)
-        self.lbl_count.bind("<Button-1>", lambda e: self._goto_next_unassigned())
-        # 확인 필요 카운터 (화자 분석이 확신하지 못한 줄이 있을 때만 보임)
-        self.lbl_check = tk.Label(top, text="", bg=TB_BG, fg="#E8C547", cursor="hand2",
-                                  font=(theme.FONT_FAMILY, 9))
-        self.lbl_check.bind("<Button-1>", lambda e: self._review_next_check())
+        self.lbl_check = _todo_button(self._review_next_check)   # 확신하지 못한 줄이 있을 때만 보임
         self._tb_frame = top
         self._tb_order = top.pack_slaves()
         top.bind("<Configure>", lambda e: self._fit_toolbar(), add=True)
@@ -544,10 +556,11 @@ class SRTEditor(
 
         # 하단 타임라인: 창 전체 폭 (본문보다 먼저 배치)
         self._build_media_panel(self)
+        self._media_panel.pack(in_=root, fill="x", side="bottom")
 
         # 본문 영역 (사이드바 + 테이블)
         body = ttk.Frame(self)
-        body.pack(fill="both", expand=True)
+        body.pack(in_=root, fill="both", expand=True)
 
         self._build_sidebar(body)
         right_col = ttk.Frame(body)
@@ -583,14 +596,13 @@ class SRTEditor(
         card = tk.Frame(wrap, bg=BG2, padx=70, pady=36,
                         highlightbackground=BORDER, highlightthickness=1)
         card.pack(fill="x")
-        tk.Label(card, text="📄 🎬", bg=BG2, fg=FG,
-                 font=(theme.FONT_FAMILY, 28)).pack(pady=(0, 6))
+        tk.Label(card, image=line_icon("caption", 44, FG), bg=BG2).pack(pady=(0, 6))
         tk.Label(card, text="파일을 여기에 끌어다 놓으세요",
                  bg=BG2, fg=FG, font=(theme.FONT_FAMILY, 15, "bold")).pack()
         tk.Label(card, text="SRT 자막 또는 음성·영상 파일",
                  bg=BG2, fg=FG_DIM, font=(theme.FONT_FAMILY, 10)).pack(pady=(6, 18))
-        flat_button(card, "📂  파일 열기", self.open_file,
-                    bg=ACCENT, fg="white", hover="#AE96E2",
+        flat_button(card, "파일 열기", self.open_file, icon="open",
+                    bg=ACCENT, fg="white", hover="#9A80C8",
                     font=(theme.FONT_FAMILY, 11, "bold"), padx=22, pady=9).pack()
 
         # 최근 파일 (홈 화면이 보일 때마다 갱신)
@@ -617,13 +629,13 @@ class SRTEditor(
         self.__dict__["_unsaved_flag"] = value
         self._update_title()
         ic = getattr(self, "_tb_icons", {}).get("저장")
-        if ic is not None:   # 저장 안 된 변경이 있으면 저장 버튼을 연보라로 점등
+        if ic is not None:   # 저장 안 된 변경이 있으면 저장 버튼을 점등
             ic.set_lit(value)
 
     # 버튼 우상단에 표시할 단축키
     _TB_KEY_HINTS = {"열기": "Ctrl+O", "저장": "Ctrl+S", "다른 이름으로": "Ctrl+Shift+S",
                      "실행 취소": "Ctrl+Z", "다시 실행": "Ctrl+Y",
-                     "잘라내기": "Ctrl+X", "붙여넣기": "Ctrl+V", "영상": "V",
+                     "영상": "V",
                      "내보내기": "Ctrl+E", "설정": "Ctrl+,", "홈으로": "Ctrl+W"}
 
     def _toolbar_need(self):
@@ -634,6 +646,37 @@ class SRTEditor(
             px = sum(map(int, px)) if isinstance(px, tuple) else int(px) * 2
             total += w.winfo_reqwidth() + px
         return total
+
+    _RESIZE_WAIT = 120   # 창 크기를 끌다가 이만큼(ms) 멈추면 내용을 맞춤
+
+    @staticmethod
+    def _mouse_held():
+        """마우스 왼쪽 버튼이 눌려 있는지 (창 테두리를 끄는 중에는 Tk 이벤트가 안 옴)."""
+        try:
+            import ctypes
+            u = ctypes.windll.user32
+            return bool(u.GetAsyncKeyState(0x02 if u.GetSystemMetrics(23) else 0x01) & 0x8000)
+        except Exception:
+            return False
+
+    def _on_window_resize(self, e):
+        """창 크기를 끄는 동안은 내용을 매번 다시 배치하지 않고, 멈추면 한 번에 맞춘다."""
+        if e.widget is not self or self.__dict__.get("_root_size") == (e.width, e.height):
+            return
+        self._root_size = (e.width, e.height)
+        job = self.__dict__.get("_resize_job")
+        if job:
+            self.after_cancel(job)
+            self._resize_job = None
+        if self._mouse_held():
+            self._resize_job = self.after(self._RESIZE_WAIT, self._fit_root)
+        else:
+            self._fit_root()
+
+    def _fit_root(self):
+        self._resize_job = None
+        w, h = self._root_size
+        self._root_box.place_configure(width=w, height=h)
 
     def _fit_toolbar(self):
         """창 폭에 맞춰 덜 쓰는 툴바 버튼을 숨기거나 되살린다."""
@@ -726,15 +769,14 @@ class SRTEditor(
         for p in paths:
             row = tk.Frame(box, bg=BG2, cursor="hand2")
             row.pack(fill="x", pady=2)
-            icon = tk.Label(row, text="📄", bg=BG2, fg=FG_DIM, cursor="hand2",
-                            font=(theme.FONT_FAMILY, 13))
+            icon = tk.Label(row, image=line_icon("caption", 20, FG_DIM), bg=BG2, cursor="hand2")
             icon.pack(side="left", padx=(12, 8), pady=6)
             text = tk.Frame(row, bg=BG2, cursor="hand2")
             text.pack(side="left", fill="x", expand=True, pady=6)
             name = tk.Label(text, text=os.path.basename(p), bg=BG2, fg=FG, cursor="hand2",
                             font=(theme.FONT_FAMILY, 10, "bold"), anchor="w")
             name.pack(fill="x")
-            folder = tk.Label(text, text=os.path.dirname(p), bg=BG2, fg="#6A6A76",
+            folder = tk.Label(text, text=os.path.dirname(p), bg=BG2, fg="#9A9A9A",
                               cursor="hand2", font=(theme.FONT_FAMILY, 8), anchor="w")
             folder.pack(fill="x")
             parts = (row, icon, text, name, folder)
@@ -766,7 +808,7 @@ class SRTEditor(
 
         # ── 헤더 / 카운터 ─────────────────────
         T(self._hdr_canvas, "컬럼 경계를 좌우로 드래그해 너비 조절")
-        T(self.lbl_count,   "미배정 자막 수\n클릭 → 다음 미배정 자막으로 이동")
+        T(self.lbl_count,   "화자가 없는 줄\n클릭 → 다음 미지정 줄로 이동")
         T(self.lbl_check,   "확신이 낮은 줄\n클릭·F → 다음 ? 줄 듣기\n숫자키로 정하면 다음 ? 줄로")
 
     def _setup_dnd(self):

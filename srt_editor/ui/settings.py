@@ -113,7 +113,7 @@ class SettingsMixin:
                 rebuild = getattr(parent, "_rebuild", None)
                 if rebuild:
                     parent.after_idle(rebuild)
-            flat_button(head, "기본값", _reset, bg=BG3, hover="#33333C",
+            flat_button(head, "기본값", _reset, bg=BG3, hover="#404040",
                         font=(theme.FONT_FAMILY, 9), padx=12, pady=4).pack(side="right")
         if desc:
             tk.Label(parent, text=desc, bg=BG, fg=FG_DIM, justify="left",
@@ -122,7 +122,7 @@ class SettingsMixin:
     def _settings_card(self, parent, label=None):
         """설정 묶음 카드. 카드 Frame 반환 (줄 사이 구분선은 _settings_row가 넣음)."""
         if label:
-            tk.Label(parent, text=label, bg=BG, fg="#8A8A96",
+            tk.Label(parent, text=label, bg=BG, fg="#A0A0A0",
                      font=(theme.FONT_FAMILY, 9, "bold")).pack(anchor="w", padx=34, pady=(18, 6))
         else:
             tk.Frame(parent, bg=BG, height=14).pack()
@@ -293,7 +293,7 @@ class SettingsMixin:
         def _paint_item(i, hover=False):
             it = _items[i]
             cv, sel = it["cv"], i == _active["idx"]
-            cv.configure(bg="#1C1C22" if (hover and not sel) else BG2)
+            cv.configure(bg="#303030" if (hover and not sel) else BG2)
             cv.itemconfigure("bar", state="normal" if sel else "hidden")
             cv.itemconfigure("label", fill=theme.ON_FG if sel else (FG if hover else FG_DIM),
                              font=(theme.FONT_FAMILY, 10, "bold" if sel else "normal"))
@@ -423,9 +423,9 @@ class SettingsMixin:
                                       "토큰·최근 파일은 빼고 저장")
         win = parent.winfo_toplevel()
         flat_button(right, "불러오기", lambda: self._import_settings(win), bg=BG3,
-                    hover="#33333C", padx=14, pady=6).pack(side="right")
+                    hover="#404040", padx=14, pady=6).pack(side="right")
         flat_button(right, "내보내기", lambda: self._export_settings(win), bg=BG3,
-                    hover="#33333C", padx=14, pady=6).pack(side="right", padx=(0, 8))
+                    hover="#404040", padx=14, pady=6).pack(side="right", padx=(0, 8))
 
     def _export_settings(self, win):
         """공유해도 되는 설정만 JSON 파일로 저장."""
@@ -661,7 +661,7 @@ class SettingsMixin:
         _, right = self._settings_row(card, "#", "고유명사 사전",
                                       "등록한 이름·용어를 더 잘 인식")
         btn = flat_button(right, "", lambda: self._open_proper_noun_manager(on_close=_refresh_pn),
-                          bg=BG3, hover="#33333C", font=(theme.FONT_FAMILY, 9), padx=14, pady=6)
+                          bg=BG3, hover="#404040", font=(theme.FONT_FAMILY, 9), padx=14, pady=6)
         btn.pack()
 
         def _refresh_pn():
@@ -671,7 +671,7 @@ class SettingsMixin:
         # 고친 말 배우기
         _, right = self._settings_row(card, "✎", "고친 말 배우기",
                                       "두 번 이상 고친 말은 다음 자동 자막에 반영")
-        lf_btn = flat_button(right, "", lambda: _clear_lf(), bg=BG3, hover="#33333C",
+        lf_btn = flat_button(right, "", lambda: _clear_lf(), bg=BG3, hover="#404040",
                              font=(theme.FONT_FAMILY, 9), padx=10, pady=4)
         lf_btn.pack(side="left", padx=(0, 10))
         lf_var = tk.BooleanVar(value=bool(self._opt("learn_fixes")))
@@ -798,7 +798,7 @@ class SettingsMixin:
 
         self._build_ai_card(parent)
 
-        tk.Label(parent, text="모델", bg=BG, fg="#8A8A96",
+        tk.Label(parent, text="모델", bg=BG, fg="#A0A0A0",
                  font=(theme.FONT_FAMILY, 9, "bold")).pack(anchor="w", padx=34, pady=(18, 6))
         self._build_model_mgmt_tab(parent)
 
@@ -822,7 +822,7 @@ class SettingsMixin:
             if d:
                 self._set_opt("export_dir", d)
                 _changed()
-        flat_button(folder, "폴더 선택", _pick, bg=BG3, hover="#33333C", padx=12,
+        flat_button(folder, "폴더 선택", _pick, bg=BG3, hover="#404040", padx=12,
                     pady=5).pack(side="right")
 
         def _changed(animate=True):
@@ -982,7 +982,7 @@ class SettingsMixin:
         # 하단 버튼
         btn_row = tk.Frame(parent, bg=BG)
         btn_row.pack(fill="x", padx=32, pady=(0, 20))
-        flat_button(btn_row, "↻  새로고침", _refresh, bg=BG3, hover="#33333C",
+        flat_button(btn_row, "↻  새로고침", _refresh, bg=BG3, hover="#404040",
                     padx=14, pady=6).pack(side="left")
         _del_btn = flat_button(btn_row, "선택 삭제", _delete_selected, bg="#5A2A2E",
                                fg="#FFD8D8", hover="#6E3438", padx=14, pady=6)

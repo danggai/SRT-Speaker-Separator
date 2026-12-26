@@ -1,18 +1,52 @@
-"""미디어 패널: 재생바·파형·자막 레이어·확대/스크롤·볼륨."""
+"""미디어 패널: 재생바·파형·자막 줄·확대/스크롤·볼륨."""
+import functools
 import threading
 import tkinter as tk
 
 from .. import theme
 from ..config import _load_config, _save_config
 from ..srt_io import format_srt_time
-from ..theme import ACCENT, BG2, FG, FG_DIM, MEDIA_BG
-from ..widgets import IconButton, PopupMenu, Tooltip, flat_button
+from ..theme import ACCENT, ACCENT_HOVER, BG2, FG, FG_DIM, MEDIA_BG
+from ..widgets import IconButton, PopupMenu, Tooltip, _mix, flat_button
 
 VOL_MAX = 150   # 100% 넘으면 키운 소리로 재생
 
 
+@functools.lru_cache(maxsize=1)
+def _block_fonts():
+    """타임라인 블록 글꼴 (자막, 작은 화자 이름)."""
+    import os
+    from PIL import ImageFont
+    for regular, bold in (("C:/Windows/Fonts/malgun.ttf", "C:/Windows/Fonts/malgunbd.ttf"),
+                          ("C:/Windows/Fonts/NanumGothic.ttf", "C:/Windows/Fonts/NanumGothicBold.ttf"),
+                          ("C:/Windows/Fonts/gulim.ttc", "C:/Windows/Fonts/gulim.ttc"),
+                          ("/System/Library/Fonts/AppleSDGothicNeo.ttc", "/System/Library/Fonts/AppleSDGothicNeo.ttc"),
+                          ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+                           "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc")):
+        if os.path.exists(regular):
+            return (ImageFont.truetype(regular, 12),
+                    ImageFont.truetype(bold if os.path.exists(bold) else regular, 10))
+    return ImageFont.load_default(12), ImageFont.load_default(10)
+
+
+def _fit_block_text(text, font, width):
+    """width(px)에 들어가게 자른 글자 (한 글자도 안 들어가면 빈 문자열)."""
+    if width < 8 or not text:
+        return ""
+    if font.getlength(text) <= width:
+        return text
+    lo, hi = 0, len(text)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if font.getlength(text[:mid] + "…") <= width:
+            lo = mid
+        else:
+            hi = mid - 1
+    return text[:lo] + "…" if lo else ""
+
+
 class TimelineMixin:
-    """미디어 패널: 재생바·파형·자막 레이어·확대/스크롤·볼륨."""
+    """미디어 패널: 재생바·파형·자막 줄·확대/스크롤·볼륨."""
 
     def _build_media_panel(self, parent):
         panel = tk.Frame(parent, bg=MEDIA_BG)
@@ -20,17 +54,17 @@ class TimelineMixin:
         self.media_panel = panel
         self._media_panel = panel   # 스크롤 바인딩용
 
-        tk.Frame(panel, bg=ACCENT, height=2).pack(fill="x")
+        tk.Frame(panel, bg="#111111", height=1).pack(fill="x")
 
         inner = tk.Frame(panel, bg=MEDIA_BG)
         inner.pack(fill="x", padx=14, pady=(6, 6))
 
-        # ── 타임라인 행: 왼쪽 트랙 헤더(레이어 이름·추가·제거, 파일명) + 재생바 ──
+        # ── 타임라인 행: 왼쪽 헤더(겹침 수, 파일명) + 재생바 ──
         tl_row = tk.Frame(inner, bg=MEDIA_BG)
         tl_row.pack(fill="x")
         self._track_hdr = tk.Canvas(tl_row, width=self._TRACK_HDR_W, height=100,
                                     bg=BG2, highlightthickness=1,
-                                    highlightbackground="#252535")
+                                    highlightbackground="#111111")
         self._track_hdr.pack(side="left", fill="y")
         self._track_hdr_key = None
         self._track_hdr.bind("<Button-1>", self._track_hdr_click)
@@ -56,9 +90,9 @@ class TimelineMixin:
 
         # ── 파형 Canvas (100px) ────────────────
         self.media_progress_var = tk.DoubleVar(value=0)
-        self._pb_canvas = tk.Canvas(tl_row, height=100, bg="#0D0D14",
+        self._pb_canvas = tk.Canvas(tl_row, height=100, bg="#1B1B1B",
                                     highlightthickness=1,
-                                    highlightbackground="#252535",
+                                    highlightbackground="#111111",
                                     highlightcolor=ACCENT,   # 키보드 포커스가 있을 때 테두리
                                     cursor="hand2")
         self._pb_canvas.pack(side="left", fill="x", expand=True)
@@ -72,7 +106,8 @@ class TimelineMixin:
         # 줌/스크롤 상태: _wf_zoom=1.0~10.0, _wf_offset=0.0~1.0 (좌측 비율)
         self._wf_zoom   = 1.0
         self._wf_offset = 0.0   # 보이는 구간의 시작 비율
-        self._wf_manual_lanes = 1   # 자막 레인(레이어) 수 — 사용자가 우클릭으로 직접 조절
+        self._wf_num_lanes = self._WF_MIN_LANES   # 자막 줄 수
+        self._wf_overlaps = []    # 겹친 구간 [(자막 번호, 시작, 끝)]
 
         self._pb_canvas.bind("<Shift-Up>",   lambda e: self._seek_edge(-1))
         self._pb_canvas.bind("<Shift-Down>", lambda e: self._seek_edge(1))
@@ -89,7 +124,7 @@ class TimelineMixin:
         self._pb_configure_job = None
 
         # ── 파형 스크롤바 ─────────────────────
-        self._wf_hsb = tk.Canvas(inner, height=10, bg="#1A1A2A",
+        self._wf_hsb = tk.Canvas(inner, height=10, bg="#1B1B1B",
                                   highlightthickness=0, cursor="sb_h_double_arrow")
         self._wf_hsb.pack(fill="x", pady=(1, 0), padx=(self._TRACK_HDR_W + 2, 0))
         self._wf_hsb.bind("<ButtonPress-1>",   self._wf_hsb_press)
@@ -106,11 +141,11 @@ class TimelineMixin:
         self._build_ctx_keys(inner, MEDIA_BG)   # 그 아래: 지금 쓸 수 있는 단축키 한 줄
 
         # 자막 도구 (재생 위치 기준으로 나누기 / 추가)
-        b_split = flat_button(ctrl, "✂ 나누기", _split_and_defocus, bg=MEDIA_BG)
+        b_split = flat_button(ctrl, "나누기", _split_and_defocus, bg=MEDIA_BG)
         b_split.pack(side="left", padx=(4, 2))
         self._split_btn = b_split
         Tooltip(b_split, "재생 위치에서 자막 나누기  [S]", delay=400)
-        b_merge = flat_button(ctrl, "⊕ 병합", lambda: (self._tip("merge"), self.merge_selected(), self.focus_set()),
+        b_merge = flat_button(ctrl, "병합", lambda: (self._tip("merge"), self.merge_selected(), self.focus_set()),
                               bg=MEDIA_BG)
         b_merge.pack(side="left", padx=(0, 2))
         Tooltip(b_merge, "선택한 자막 병합 (하나면 다음 자막과)  [M]", delay=400)
@@ -119,8 +154,9 @@ class TimelineMixin:
         b_add.pack(side="left")
         Tooltip(b_add, "재생 위치에 자막 추가  [Ctrl+A]", delay=400)
         self._add_btn = b_add
-        b_del = flat_button(ctrl, "− 삭제", lambda: (self._tip("delete"), self._on_delete(), self.focus_set()), bg=MEDIA_BG)
-        b_del.pack(side="left", padx=(2, 0))
+        b_del = flat_button(ctrl, "삭제", lambda: (self._tip("delete"), self._on_delete(), self.focus_set()), bg=MEDIA_BG,
+                            icon="trash")
+        b_del.pack(side="left", padx=(10, 0))
         Tooltip(b_del, "선택한 자막 삭제  [Ctrl+D]", delay=400)
         self._del_btn = b_del
 
@@ -130,11 +166,11 @@ class TimelineMixin:
         time_box = tk.Frame(ctrl, bg=MEDIA_BG)
         time_box.place(in_=btn_group, relx=1.0, rely=0.5, x=12, anchor="w")
 
-        # 재생 컨트롤 — 도형을 직접 그린 아이콘 + 보라 원형 재생 버튼
+        # 재생 컨트롤 — 도형을 직접 그린 아이콘 + 원형 재생 버튼
         self.btn_prev = IconButton(btn_group, "back", lambda: self._media_seek(-self._opt("seek_step")))
         self.btn_prev.pack(side="left", padx=1)
         self.btn_play = IconButton(btn_group, "play", lambda: (self._tip("play"), self._media_play_pause()), size=34,
-                                   fg="white", circle=ACCENT, circle_hover="#AE96E2")
+                                   fg="white", circle=ACCENT, circle_hover=ACCENT_HOVER)
         self.btn_play.pack(side="left", padx=6)
         self.btn_next = IconButton(btn_group, "fwd", lambda: self._media_seek(+self._opt("seek_step")))
         self.btn_next.pack(side="left", padx=1)
@@ -149,15 +185,18 @@ class TimelineMixin:
         self.lbl_pos.pack(side="left")
         self.lbl_pos.bind("<Button-1>", self._copy_current_time)
         Tooltip(self.lbl_pos, "클릭: 현재 시간을 자막 타임스탬프 형식으로 복사", delay=400)
-        tk.Label(time_box, text="/", bg=MEDIA_BG, fg="#4A4A55",
+        tk.Label(time_box, text="/", bg=MEDIA_BG, fg="#7A7A7A",
                  font=(theme.FONT_FAMILY, 9)).pack(side="left", padx=3)
         self.lbl_dur = tk.Label(time_box, text="0:00:00", bg=MEDIA_BG, fg=FG_DIM,
                                 font=(theme.FONT_FAMILY, 9))
         self.lbl_dur.pack(side="left")
 
+        vol_frame = tk.Frame(ctrl, bg=MEDIA_BG)
+        vol_frame.pack(side="right", padx=(0, 8))
         # 줌 컨트롤 — 주변 배경과 동일색, 테두리 없음
         zoom_wrap = tk.Frame(ctrl, bg=MEDIA_BG)
-        zoom_wrap.pack(side="left", padx=(12, 0))
+        zoom_wrap.pack(side="right", padx=(0, 10))
+        tk.Label(zoom_wrap, text="확대", bg=MEDIA_BG, fg=FG_DIM, font=(theme.FONT_FAMILY, 9)).pack(side="left", padx=(0, 2))
         flat_button(zoom_wrap, "−", self._wf_zoom_out, bg=MEDIA_BG,
                     font=(theme.FONT_FAMILY, 10), padx=6, pady=2).pack(side="left")
         self.lbl_zoom = tk.Label(zoom_wrap, text="1×", bg=MEDIA_BG, fg=FG_DIM,
@@ -166,12 +205,10 @@ class TimelineMixin:
         flat_button(zoom_wrap, "+", self._wf_zoom_in, bg=MEDIA_BG,
                     font=(theme.FONT_FAMILY, 10), padx=6, pady=2).pack(side="left")
 
-        vol_frame = tk.Frame(ctrl, bg=MEDIA_BG)
-        vol_frame.pack(side="right", padx=(0, 8))
-        # 재생 배속 (볼륨 왼쪽)
+        # 재생 배속 (확대 왼쪽)
         self._speed_btn = flat_button(ctrl, "1배속", self._open_speed_menu, bg=MEDIA_BG,
                                       font=(theme.FONT_FAMILY, 9), padx=8, pady=2)
-        self._speed_btn.pack(side="right", padx=(0, 10))
+        self._speed_btn.pack(side="right", padx=(0, 6))
         Tooltip(self._speed_btn, "재생 속도 (음 높이 그대로)\n[ 느리게 · ] 빠르게", delay=400)
 
         self._vol_icon = IconButton(vol_frame, "vol2", fg=FG_DIM, size=24)
@@ -216,6 +253,19 @@ class TimelineMixin:
             saved_vol = 100
         self._set_volume(saved_vol, save=False)
 
+        def _place_transport(e=None):
+            """재생 묶음은 가운데에, 창이 좁으면 양옆 버튼과 겹치지 않게 비킨다."""
+            w = ctrl.winfo_width()
+            half = btn_group.winfo_reqwidth() / 2
+            left = b_del.winfo_x() + b_del.winfo_width() + self.btn_stop.winfo_reqwidth() + 14 + half
+            right = self._speed_btn.winfo_x() - time_box.winfo_reqwidth() - 20 - half
+            dx = int(max(left, min(w / 2, right)) - w / 2)
+            if dx != self._transport_dx:   # 넓은 창에서는 가운데 그대로 (끌 때마다 다시 놓지 않게)
+                self._transport_dx = dx
+                btn_group.place_configure(x=dx)
+        self._transport_dx = 0
+        ctrl.bind("<Configure>", lambda e: self.after_idle(_place_transport))
+
         for w in [panel, inner, tl_row, self.lbl_media, ctrl, btn_group]:
             w.bind("<Enter>", lambda e: None)
 
@@ -247,7 +297,7 @@ class TimelineMixin:
 
     def _pb_configure(self, event=None):
         """창 크기 변경 시 디바운싱 — 100ms 내 추가 이벤트 없을 때만 redraw."""
-        # 레이어 추가처럼 이미 새 크기로 그려둔 경우엔 다시 그리지 않는다
+        # 이미 새 크기로 그려둔 경우엔 다시 그리지 않는다
         if event is not None and getattr(self, "_pb_drawn_size", None):
             hl = int(self._pb_canvas.cget("highlightthickness"))
             dw, dh = self._pb_drawn_size
@@ -265,70 +315,74 @@ class TimelineMixin:
         self._wf_img_cache = None
         self._pb_redraw()
 
-    # 재생바 자막 영역에 표시할 최대 레인(줄) 수. 그 이상 겹치면 마지막
-    # 레인을 공유(겹쳐 그려짐)한다.
-    _WF_ABS_MAX_LANES = 6   # 수동으로 추가할 수 있는 레인 수의 절대 상한
-    _WF_LANE_H    = 22    # 자막 레인(줄) 하나의 높이
-    _PB_BASE_CANVAS_H = 100   # 자막 1레인 기준 재생바 캔버스 기본 높이
+    _WF_MIN_LANES = 2     # 자막 줄은 늘 두 줄 (겹친 자막이 아래 줄로)
+    _WF_ABS_MAX_LANES = 6   # 셋 이상 동시에 겹칠 때 늘어나는 상한 (넘으면 가장 덜 겹치는 줄에)
+    _WF_LANE_H    = 24    # 자막 줄 하나의 높이
+    _PB_BASE_CANVAS_H = 102   # 자막 1줄 기준 재생바 캔버스 높이
     _WF_ROW_EXTRA = 30        # 파형 줄(트랙)이 하나 늘 때마다 늘리는 높이
     _WF_MAX_ROWS = 3
 
     def _wf_row_tracks(self):
         """파형 줄마다 보여 줄 트랙 번호 (트랙이 하나면 [0])."""
         return list(self._wf_rows) if len(getattr(self, "_wf_tracks", ())) > 1 and self._wf_rows else [0]
-    _TRACK_HDR_W = 86         # 재생바 왼쪽 트랙 헤더(레이어 이름·추가·제거) 너비
+    _TRACK_HDR_W = 86         # 재생바 왼쪽 헤더 너비
 
     def _compute_subtitle_lanes(self, cache):
-        """자막들의 시간 겹침을 분석해 각 자막을 레인(줄) 번호(0부터)에
-        배정한다. 레인 수는 자동으로 늘어나지 않고, 사용자가 우클릭 메뉴의
-        '레이어 추가'로 직접 설정한 개수(self._wf_manual_lanes, 기본 1)만큼만
-        사용한다. 새 자막은 겹치지 않는 레인에, 다 겹치면 가장 덜 겹치는 레인에 둔다.
+        """자막마다 줄 번호를 정한다. 겹치지 않으면 첫 줄, 겹치면 빈 아래 줄.
+        직접 끌어 옮긴 자막(subtitle["_lane"])은 그 줄을 지킨다.
+        줄 수는 두 줄이 기본이고 동시에 겹치는 수만큼만 늘어나며, 편집 중에는 줄지 않는다.
+        겹친 구간은 self._wf_overlaps에 남긴다. 반환: ({자막 번호: 줄}, 줄 수)"""
+        EPS = 0.005
+        items = sorted((t_s, t_e, i) for i, (t_s, t_e) in enumerate(cache) if t_s is not None and t_e is not None)
+        pinned = {}
+        for _, _, i in items:
+            ln = self.subtitles[i].get("_lane") if i < len(self.subtitles) else None
+            if isinstance(ln, int) and 0 <= ln < self._WF_ABS_MAX_LANES:
+                pinned[i] = ln
 
-        ⚠ 안정화: 한 번 배정된 레인은(드래그로 직접 옮겼든, 자동으로 배정
-        됐든) subtitle["_lane"]에 저장해두고 계속 유지한다. 그래서 자막
-        하나를 드래그해서 레인을 옮겨도, 그 자막만 바뀔 뿐 겹쳐있던 다른
-        자막들은 이미 있던 자기 레인에 그대로 남아있는다(우르르 재배치되지
-        않음). 레인이 아직 없는(새로 추가된) 자막만 빈 레인에 새로 배치되고,
-        그 결과도 그대로 저장되어 이후엔 계속 유지된다.
-        반환: (lanes: {자막idx: 레인번호}, 레인 수 — 항상 수동 설정값)"""
-        max_lanes = max(1, min(getattr(self, "_wf_manual_lanes", 1),
-                               self._WF_ABS_MAX_LANES))
-        items = [(i, t_s, t_e) for i, (t_s, t_e) in enumerate(cache)
-                 if t_s is not None and t_e is not None]
-        if not items:
-            return {}, max_lanes
-        items.sort(key=lambda x: x[1])
+        depth, ends, overlaps, last = 0, [], [], 0.0
+        for t_s, t_e, i in items:   # 동시에 겹치는 최대 수, 겹친 구간
+            ends = [e for e in ends if e > t_s + EPS] + [t_e]
+            depth = max(depth, len(ends))
+            if last > t_s + EPS:
+                o_e = min(last, t_e)
+                if overlaps and t_s <= overlaps[-1][2]:   # 이어지는 겹침은 하나로
+                    overlaps[-1] = (*overlaps[-1][:2], max(overlaps[-1][2], o_e))
+                else:
+                    overlaps.append((i, t_s, o_e))
+            last = max(last, t_e)
+        self._wf_overlaps = overlaps
+        n = min(self._WF_ABS_MAX_LANES, max(self._WF_MIN_LANES, depth, getattr(self, "_wf_num_lanes", 0),
+                                            max(pinned.values(), default=0) + 1))
 
-        spans = [[] for _ in range(max_lanes)]   # 레인별 (시작, 끝)
-        lanes = {}
+        waiting = [[] for _ in range(n)]   # 줄마다 앞으로 놓일 고정 자막 시작 시각 (뒤에서부터 꺼냄)
+        for t_s, _, i in reversed(items):
+            if i in pinned:
+                waiting[pinned[i]].append(t_s)
+        lanes, busy = {}, [0.0] * n   # busy: 줄마다 지금까지 놓인 자막의 끝
+        for t_s, t_e, i in items:
+            if i in pinned:
+                ln = pinned[i]
+                waiting[ln].pop()
+            else:
+                def clash(k):
+                    nxt = waiting[k][-1] if waiting[k] else t_e
+                    return max(0.0, busy[k] - t_s - EPS) + max(0.0, t_e - nxt - EPS)
+                ln = min(range(n), key=lambda k: (clash(k), k))
+            lanes[i] = ln
+            busy[ln] = max(busy[ln], t_e)
+        return lanes, n
 
-        # 1차: 이미 레인이 정해진(드래그로 옮겼든 이전에 자동 배정됐든)
-        # 자막은 그 레인을 그대로 유지한다.
-        for idx, t_s, t_e in items:
-            pinned = self.subtitles[idx].get("_lane") if idx < len(self.subtitles) else None
-            if isinstance(pinned, int) and 0 <= pinned < max_lanes:
-                lanes[idx] = pinned
-                spans[pinned].append((t_s, t_e))
-
-        def overlap(lane, t_s, t_e):
-            return sum(max(0.0, min(t_e, e) - max(t_s, s)) for s, e in spans[lane])
-
-        # 2차: 레인이 아직 없는(새로 생긴) 자막은 겹치지 않는 레인에 (레인 수는 그대로).
-        # 다 겹치면 가장 덜 겹치는 레인에 넣는다.
-        for idx, t_s, t_e in items:
-            if idx in lanes:
-                continue
-            lane = 0 if max_lanes == 1 else min(
-                range(max_lanes), key=lambda ln: (overlap(ln, t_s, t_e) > 0, overlap(ln, t_s, t_e), ln))
-            lanes[idx] = lane
-            spans[lane].append((t_s, t_e))
-
-        # 이번에 정해진 레인을 자막에 다시 저장 — 다음 재계산 때도 유지되게
-        for idx, lane in lanes.items():
-            if idx < len(self.subtitles):
-                self.subtitles[idx]["_lane"] = lane
-
-        return lanes, max_lanes
+    def _goto_next_overlap(self):
+        """재생 위치 다음의 겹친 자막으로 이동 (끝이면 처음으로)."""
+        if not self._wf_overlaps:
+            return
+        sel = getattr(self, "_selected_row_idx", None)
+        cur = self._ts_cache[sel][0] if sel is not None and sel < len(self._ts_cache) else None
+        cur = -1.0 if cur is None else cur
+        idx = next((i for i, t_s, _ in self._wf_overlaps if t_s > cur + 0.0005), self._wf_overlaps[0][0])
+        self._scroll_to_row(idx)
+        self._select_row(idx)
 
     def _pb_redraw(self, event=None):
         c  = self._pb_canvas
@@ -350,16 +404,11 @@ class TimelineMixin:
             dur_ = dur
         else:
             ends = [t_e for _, t_e in cache if t_e is not None]
-            dur_ = max(ends) if ends else 1.0
+            dur_ = max(ends, default=0) or 1.0
 
-        # ── 자막 레인(줄) 배정 ──────────────────
-        # 레인 수는 자동으로 늘어나지 않고, 우클릭 메뉴의 '레이어 추가/
-        # 제거'로 사용자가 직접 설정한 개수(_wf_manual_lanes, 기본 1)를
-        # 그대로 쓴다. 시간대가 겹치는 자막은 그 레인 수 안에서 서로 다른
-        # 줄에 배치된다. 이 계산은 자막 타이밍(cache) 또는 레인 수 자체가
-        # 바뀔 때만 다시 하면 되므로 — 이미지 캐시 히트 여부와는 무관하게 —
-        # ts_cache 객체가 바뀌었는지(identity)만 저렴하게 확인해 재사용한다.
-        # (재생헤드만 움직이는 매 프레임에는 그대로 캐시된 값을 씀)
+        # ── 자막 줄 배정 ──────────────────────
+        # 자막 시간이 바뀌어 ts_cache 객체가 새로 만들어졌을 때만 다시 계산한다
+        # (재생헤드만 움직이는 매 프레임에는 캐시된 값을 씀)
         if getattr(self, "_wf_lanes_src", None) is cache:
             lanes     = self._wf_lanes
             num_lanes = self._wf_num_lanes
@@ -378,7 +427,7 @@ class TimelineMixin:
 
         def _spk_col(spk):
             if not spk:
-                return "#404055"
+                return "#9A9A9A"
             if spk not in _spk_colors:
                 _spk_colors[spk] = self._speaker_color(spk)
             return _spk_colors[spk]
@@ -414,7 +463,7 @@ class TimelineMixin:
         wf_h    = wf_bot - wf_top
         wf_mid  = wf_top + wf_h // 2   # 파형 중앙 (두 채널 경계)
         self._wf_sub_h = SUB_H   # 히트테스트 등 다른 곳에서도 참조
-        self._draw_track_header(num_lanes, LANE_H, ch)
+        self._draw_track_header(SUB_H, ch)
 
         # ── 캐시 키 ───────────────────────────
         cache_key = (cw, ch, round(self._wf_zoom, 4), round(self._wf_offset, 6),
@@ -437,42 +486,20 @@ class TimelineMixin:
             base_key = cache_key[:5] + (cache_key[6],)
             base = getattr(self, "_wf_base_cache", None)
             base_ok = bool(base and base[0] == base_key)
-            img    = base[1].copy() if base_ok else Image.new("RGB", (cw, ch), "#0D0D0F")
+            img    = base[1].copy() if base_ok else Image.new("RGB", (cw, ch), "#1B1B1B")
             draw   = ImageDraw.Draw(img)
 
             # ── A. 자막 타임라인 행 ───────────
             # 배경
-            draw.rectangle([0, sub_top, cw, sub_bot], fill="#131318")
+            draw.rectangle([0, sub_top, cw, sub_bot], fill="#262626")
             # 구분선
-            draw.line([0, sub_bot, cw, sub_bot], fill="#2A2A3A", width=1)
+            draw.line([0, sub_bot, cw, sub_bot], fill="#111111", width=1)
 
-            # 자막 블록 — 한글 지원 폰트 로드
-            try:
-                from PIL import ImageFont
-                import sys as _sys, os as _os
-                _candidates = (
-                    ["C:/Windows/Fonts/malgun.ttf",
-                     "C:/Windows/Fonts/NanumGothic.ttf",
-                     "C:/Windows/Fonts/gulim.ttc"]
-                    if _sys.platform == "win32" else
-                    ["/System/Library/Fonts/AppleSDGothicNeo.ttc",
-                     "/Library/Fonts/NanumGothic.ttf"]
-                    if _sys.platform == "darwin" else
-                    ["/usr/share/fonts/truetype/nanum/NanumGothic.ttf",
-                     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"]
-                )
-                font = None
-                for _fp in _candidates:
-                    if _os.path.exists(_fp):
-                        font = ImageFont.truetype(_fp, 10)
-                        break
-            except Exception:
-                font = None
-
-            # 레인 구분선 (레이어 이름은 왼쪽 트랙 헤더에 표시)
+            font, font_b = _block_fonts()
+            # 줄 구분선
             for _lane_i in range(1, num_lanes):
                 _ly = _lane_i * LANE_H
-                draw.line([0, _ly, cw, _ly], fill="#20202A", width=1)
+                draw.line([0, _ly, cw, _ly], fill="#111111", width=1)
 
             if cache and self.subtitles:
                 drag = getattr(self, "_wf_sub_drag", None)
@@ -491,48 +518,31 @@ class TimelineMixin:
                     ln_top = lane * LANE_H
                     ln_bot = ln_top + LANE_H
 
-                    spk   = self.subtitles[i].get("speaker", "")
-                    raw   = _spk_col(spk)
-                    h_hex = raw.lstrip("#")
-                    fr, fg_, fb = int(h_hex[0:2],16), int(h_hex[2:4],16), int(h_hex[4:6],16)
-                    # 어두운 바탕에 화자 색을 살짝만 섞는다 (화자 색 22% + 배경 78%)
-                    BG_R, BG_G, BG_B = 0x13, 0x13, 0x18
-                    fill_rgb = (int(fr*0.22+BG_R*0.78),
-                                int(fg_*0.22+BG_G*0.78),
-                                int(fb*0.22+BG_B*0.78))
-                    fill_hex = f"#{fill_rgb[0]:02x}{fill_rgb[1]:02x}{fill_rgb[2]:02x}"
-                    # 블록 (위아래 2px, 블록 간 1px) + 앞쪽 화자 색 막대
-                    draw.rectangle([x1, ln_top+2, max(x1, x2-1), ln_bot-2], fill=fill_hex)
-                    draw.rectangle([x1, ln_top+2, x1+2, ln_bot-3], fill=raw)
+                    spk  = self.subtitles[i].get("speaker", "")
+                    fill = _spk_col(spk)
+                    # 화자 색을 옅게 깐 블록 + 앞쪽 진한 막대, 블록 사이는 어두운 틈
+                    gap = 2 if x2 - x1 >= 10 else 1
+                    draw.line([x1-1, ln_top+1, x1-1, ln_bot-2], fill="#141414")
+                    draw.rectangle([x1, ln_top+1, x2-1-gap, ln_bot-2], fill=_mix("#262626", fill, 0.32))
+                    draw.rectangle([x1, ln_top+1, min(x1+2, x2-1-gap), ln_bot-2], fill=fill)
 
-                    # 텍스트 — 밝은 회색 한 줄, 실제 글꼴 폭으로 잘라 '…'
-                    box_w = x2 - x1 - 10
-                    if box_w >= 14:
-                        text = self.subtitles[i].get("text", "").replace("\n", " ").strip()
-                        if text:
-                            def _w(s):
-                                return font.getlength(s) if font else len(s) * 6
-                            if _w(text) > box_w:
-                                while text and _w(text + "…") > box_w:
-                                    text = text[:-1]
-                                text = text + "…" if text else ""
-                            if text:
-                                ty = ln_top + (LANE_H - 12) // 2
-                                if font:
-                                    draw.text((x1 + 7, ty), text, fill="#E0E0E0", font=font)
-                                else:
-                                    draw.text((x1 + 7, ty), text, fill="#E0E0E0")
-
-                # 레인 구분선 (2줄 이상일 때만, 겹침을 시각적으로 구분)
-                if num_lanes > 1:
-                    for ln in range(1, num_lanes):
-                        y = ln * LANE_H
-                        draw.line([0, y, cw, y], fill="#232330", width=1)
+                    # 화자 이름(작게) + 자막, 넘치면 '…'
+                    x, ty = x1 + 7, ln_top + LANE_H // 2 - 1
+                    right = x2 - 5
+                    text = self.subtitles[i].get("text", "").replace("\n", " ").strip()
+                    for part, f, ink in ((spk or "미지정", font_b, _mix(fill, "#FFFFFF", 0.25)), (text, font, "#ECECEC")):
+                        part = _fit_block_text(part, f, right - x)
+                        if not part:
+                            break
+                        draw.text((x, ty), part, fill=ink, font=f, anchor="lm")
+                        if part.endswith("…"):
+                            break
+                        x += f.getlength(part) + 4
 
             played_wf = base[2] if base_ok else None
             if not base_ok:
                 # ── B. 파형 (상단 채널 ↑ + 하단 채널 ↓) ──
-                draw.rectangle([0, wf_top, cw, wf_bot], fill="#0D0D14")
+                draw.rectangle([0, wf_top, cw, wf_bot], fill="#1B1B1B")
                 row_h = wf_h // len(wf_rows)
                 bands = []   # 줄마다 (위, 아래, 가운데, 파형)
                 for r, t in enumerate(wf_rows):
@@ -540,9 +550,9 @@ class TimelineMixin:
                     bot = wf_bot if r == len(wf_rows) - 1 else top + row_h
                     mid = (top + bot) // 2
                     bands.append((top, bot, mid, self._waveform if t == 0 else self._wf_stats.get(t)))
-                    draw.line([0, mid, cw, mid], fill="#1A1A28", width=1)   # 중앙 분리선
+                    draw.line([0, mid, cw, mid], fill="#262626", width=1)   # 중앙 분리선
                     if r:
-                        draw.line([0, top, cw, top], fill="#232330", width=1)   # 줄 구분선
+                        draw.line([0, top, cw, top], fill="#111111", width=1)   # 줄 구분선
 
                 wf = getattr(self, "_waveform", None)
                 if wf is not None:
@@ -560,15 +570,15 @@ class TimelineMixin:
                                ((ys >= mid + 1) & (ys < np.minimum(bot, mid + px + 1))))
                     region = np.asarray(img.crop((0, wf_top, cw, wf_bot))).copy()
                     region_p = region.copy()
-                    region[on] = (0x1E, 0x1E, 0x3A)
-                    region_p[on] = (0x3A, 0x2A, 0x5A)   # 재생된 부분 색 (재생선 왼쪽에만 따로 복사해 씀)
+                    region[on] = (0x6E, 0x6E, 0x6E)
+                    region_p[on] = (0xA0, 0xA0, 0xA0)   # 재생된 부분 색 (재생선 왼쪽에만 따로 복사해 씀)
                     img.paste(Image.fromarray(region), (0, wf_top))
                     played_wf = Image.fromarray(region_p)
 
                 elif dur_ > 0:
-                    draw.rectangle([0, wf_mid-1, cw, wf_mid+1], fill="#2A2A4A")
+                    draw.rectangle([0, wf_mid-1, cw, wf_mid+1], fill="#5A5A5A")
                     played_wf = img.crop((0, wf_top, cw, wf_bot))
-                    ImageDraw.Draw(played_wf).rectangle([0, wf_mid-1-wf_top, cw, wf_mid+1-wf_top], fill=ACCENT)
+                    ImageDraw.Draw(played_wf).rectangle([0, wf_mid-1-wf_top, cw, wf_mid+1-wf_top], fill="#A0A0A0")
 
                 # ── C. 시간 눈금 ─────────────────────
                 if dur > 0:
@@ -583,15 +593,31 @@ class TimelineMixin:
                         if t > dur: break
                         x = _r2x(t / dur, cw)
                         if 0 <= x <= cw:
-                            draw.line([x, wf_bot, x, wf_bot+4], fill="#444466")
+                            draw.line([x, wf_bot, x, wf_bot+4], fill="#4C4C4C")
                             h_ = int(t//3600); m_ = int((t%3600)//60); s_ = int(t%60)
                             ms = int((t*10)%10)
                             lbl = (f"{m_}:{s_:02d}.{ms}" if tick_step < 1
                                    else f"{h_}:{m_:02d}:{s_:02d}" if h_
                                    else f"{m_}:{s_:02d}")
-                            draw.text((x+3, wf_bot+2), lbl, fill="#555577")
+                            draw.text((x+3, wf_bot+2), lbl, fill="#A4A4A4")
                         t += tick_step
                 self._wf_base_cache = (base_key, img.copy(), played_wf)
+
+            if self._wf_overlaps:   # 겹친 구간은 파형 바탕을 밝게
+                import numpy as np
+                cols = np.zeros(cw, bool)
+                for _, o_s, o_e in self._wf_overlaps:
+                    if o_e / dur_ >= start_r and o_s / dur_ <= end_r:
+                        x0 = max(0, _r2x(o_s / dur_, cw))
+                        cols[x0:max(x0 + 1, _r2x(o_e / dur_, cw))] = True
+
+                def _lighten(im):
+                    a = np.asarray(im).copy()
+                    a[:, cols] = np.maximum(a[:, cols], 0x40)
+                    return Image.fromarray(a)
+                img.paste(_lighten(img.crop((0, wf_top, cw, wf_bot))), (0, wf_top))
+                if played_wf is not None:
+                    played_wf = _lighten(played_wf)
 
             # 보이는 이미지(img_tk)는 '안 재생' 이미지에서 시작해, 재생선 왼쪽만 '재생됨' 이미지에서 복사해 온다
             img_tk = ImageTk.PhotoImage(img)
@@ -633,9 +659,9 @@ class TimelineMixin:
 
         # 재생 헤드
         if dur > 0:
-            c.create_line(head_x, 0, head_x, ch, fill="white", width=1, tags=("head", "head_line"))
+            c.create_line(head_x, 0, head_x, ch, fill=ACCENT, width=2, tags=("head", "head_line"))
             c.create_polygon(head_x-5, sub_top, head_x+5, sub_top, head_x, sub_top+7,
-                             fill="white", outline="", tags=("head", "head_poly"))
+                             fill=ACCENT, outline="", tags=("head", "head_poly"))
 
         # 파형 줄별 트랙 이름 (트랙이 여러 개일 때만)
         self._wf_row_area = (wf_top, wf_bot, len(wf_rows))
@@ -645,7 +671,7 @@ class TimelineMixin:
                 name = self._wf_tracks[t] if t < len(self._wf_tracks) else ""
                 c.create_text(6, wf_top + r * row_h + 2, anchor="nw", tags="wf_track",
                               text=f"트랙 {t + 1}" + (f" · {name}" if name else ""),
-                              fill="#8A8AA0", font=(theme.FONT_FAMILY, 8))
+                              fill="#B4B4B4", font=(theme.FONT_FAMILY, 8))
 
         # 드래그 핸들 (파형 영역 기준)
         if cache and self.subtitles:
@@ -677,14 +703,12 @@ class TimelineMixin:
                     continue
                 x1 = _r2x(max(r_s, start_r), cw)
                 x2 = max(x1+2, _r2x(min(r_e, end_r), cw))
-                spk   = self.subtitles[i].get("speaker", "")
-                color = _spk_col(spk)
                 snapped_s = drag and drag["idx"]==i and drag["mode"]=="head_start"
                 snapped_e = drag and drag["idx"]==i and drag["mode"]=="head_end"
                 moving    = drag and drag["mode"] == "move" and i in drag.get("group", {})
                 ln_top = ln * LANE_H
                 ln_bot = ln_top + LANE_H
-                if i in link_idx:   # 같이 움직이는 두 줄: 보라 테두리 + 맞닿은 경계에 보라 막대
+                if i in link_idx:   # 같이 움직이는 두 줄: 테두리 + 맞닿은 경계에 막대
                     c.create_rectangle(x1, ln_top+1, x2, ln_bot-1, outline=ACCENT, width=1)
                     bx = x1 if dict(link_pair)[i] == "head_start" else x2
                     c.create_rectangle(bx - 4, ln_top, bx + 5, ln_bot, fill=ACCENT, outline="", tags="link_bar")
@@ -705,10 +729,8 @@ class TimelineMixin:
                     c.create_rectangle(x1, ln_top+1, x2, ln_bot-1,
                                        outline="#FFFFFF", width=1)
                 elif i in sel:   # 선택된 자막
-                    c.create_rectangle(x1, ln_top+1, x2, ln_bot-1, outline=ACCENT, width=1)
-                # 앞쪽 화자 색 막대, 크기 조절 핸들은 드래그 중에만 표시
-                c.create_rectangle(x1, ln_top+2, x1+3, ln_bot-2,
-                                   fill="#FFFFFF" if snapped_s else color, outline="")
+                    c.create_rectangle(x1, ln_top+1, x2, ln_bot-1, outline="#FFFFFF", width=2)
+                # 크기 조절 핸들은 드래그 중에만 표시
                 if snapped_s:
                     c.create_rectangle(x1, ln_top, x1+HW, ln_bot, fill="#FFFFFF", outline="")
                 if snapped_e:
@@ -716,7 +738,7 @@ class TimelineMixin:
 
         if getattr(self, "_wf_loading", False):
             c.create_text(cw//2, wf_top + (wf_bot-wf_top)//2,
-                         text="파형 분석 중...", fill="#555577", font=(theme.FONT_FAMILY, 9))
+                         text="파형 분석 중...", fill="#A4A4A4", font=(theme.FONT_FAMILY, 9))
 
         self._wf_hsb_redraw()
 
@@ -959,7 +981,7 @@ class TimelineMixin:
         self._pb_redraw()
 
     def _start_body_drag(self, idx, x, y, shift_lock, stack=None):
-        """자막 바디 드래그 시작: 좌우는 타이밍, 위아래는 레이어 (Shift면 레이어만)."""
+        """자막 바디 드래그 시작: 좌우는 타이밍, 위아래는 줄 (Shift면 줄만)."""
         cache = getattr(self, "_ts_cache", [])
         lanes = getattr(self, "_wf_lanes", {})
         cur_lane = lanes.get(idx, 0)
@@ -995,7 +1017,7 @@ class TimelineMixin:
 
     @staticmethod
     def _wf_drag_pos(drag, i, t_s, t_e, lane):
-        """드래그 중인 자막 i의 미리보기 위치 (시작, 끝, 레이어)."""
+        """드래그 중인 자막 i의 미리보기 위치 (시작, 끝, 줄)."""
         group = drag.get("group")
         if drag["mode"] == "move" and group and i in group:
             os_, oe, ol = group[i]
@@ -1021,13 +1043,13 @@ class TimelineMixin:
             cw = self._pb_canvas.winfo_width()
 
             if drag["mode"] == "move":
-                # 세로 위치로 목표 레이어(레인) 계산
+                # 세로 위치로 목표 줄 계산
                 num_lanes = max(1, getattr(self, "_wf_num_lanes", 1))
                 target_lane = max(0, min(num_lanes - 1,
                                          int(event.y // self._WF_LANE_H)))
                 lanes_g = [g[2] for g in drag["group"].values()]
                 dl = target_lane - drag["orig_lane"]
-                dl = max(-min(lanes_g), min(dl, num_lanes - 1 - max(lanes_g)))   # 묶음 전체가 레이어 안에
+                dl = max(-min(lanes_g), min(dl, num_lanes - 1 - max(lanes_g)))   # 묶음 전체가 줄 안에
                 drag["target_lane"] = drag["orig_lane"] + dl
 
                 # Shift 상태는 프레스 시점이 아니라 매 순간 실시간으로 확인한다.
@@ -1037,13 +1059,13 @@ class TimelineMixin:
 
                 if shift_now:
                     # Shift 드래그: 지금까지 옮긴 타이밍은 무시하고 드래그를
-                    # "시작하기 전"의 원래 시간으로 되돌린 채 레이어만 이동한다.
+                    # "시작하기 전"의 원래 시간으로 되돌린 채 줄만 옮긴다.
                     drag["t_s"] = drag["orig_t_s"]
                     drag["t_e"] = drag["orig_t_e"]
                     self._pb_redraw()
                     return
 
-                # 자막 전체 이동 — 길이는 고정. 다른 자막(레이어가 달라도
+                # 자막 전체 이동 — 길이는 고정. 다른 자막(줄이 달라도
                 # 상관없이 전부 대상) 시작/끝점·재생헤드에 스냅한다.
                 # 후보가 여러 개면 그중 가장 가까운 것에 붙는다.
                 press_ratio = self._wf_x_to_ratio(drag["press_x"], cw)
@@ -1058,7 +1080,7 @@ class TimelineMixin:
                 span_sec_view = (1.0 / max(1.0, self._wf_zoom)) * dur
                 snap_sec = span_sec_view * 8 / max(cw, 1)
 
-                # 스냅 후보: 다른 모든 자막의 시작/끝점(레이어 무관) + 재생헤드
+                # 스냅 후보: 다른 모든 자막의 시작/끝점(줄 무관) + 재생헤드
                 candidates = []
                 for j, (js, je) in enumerate(self._ts_cache):
                     if j == idx or j in drag["group"]:
@@ -1152,7 +1174,7 @@ class TimelineMixin:
         if drag:
             idx = drag["idx"]
 
-            # 거의 안 움직였으면 → 클릭으로 판정 (타임스탬프/레이어 변경 없음)
+            # 거의 안 움직였으면 → 클릭으로 판정 (타임스탬프/줄 변경 없음)
             if moved <= CLICK_THR:
                 self._wf_sub_drag = None
                 if drag.get("ctrl"):   # 경계 Ctrl+클릭: 선택 추가/해제
@@ -1179,7 +1201,7 @@ class TimelineMixin:
                         self._pb_redraw()
                 return
 
-            # 실제 드래그 → 타임스탬프·레이어 적용 (바뀐 경우에만 실행 취소 기록)
+            # 실제 드래그 → 타임스탬프·줄 적용 (바뀐 경우에만 실행 취소 기록)
             changed = []
             targets = list(drag["group"]) if drag["mode"] == "move" else [idx]
             if drag["mode"] != "move" and drag.get("link") is not None:
@@ -1189,7 +1211,7 @@ class TimelineMixin:
                     continue
                 t_s, t_e, lane = self._wf_drag_pos(drag, j, *self._ts_cache[j],
                                                    getattr(self, "_wf_lanes", {}).get(j, 0))
-                if not (drag["mode"] == "move" and drag.get("shift_lock")):   # Shift: 레이어만
+                if not (drag["mode"] == "move" and drag.get("shift_lock")):   # Shift: 줄만
                     new_ts = f"{format_srt_time(t_s)} --> {format_srt_time(t_e)}"
                     if self.subtitles[j].get("timestamp") != new_ts:
                         self.subtitles[j]["timestamp"] = new_ts
@@ -1197,9 +1219,13 @@ class TimelineMixin:
                         changed.append(j)
                 if drag["mode"] == "move" and lane != drag["group"][j][2]:
                     self.subtitles[j]["_lane"] = lane
-                    self._wf_lanes_src = None   # 레인 재계산 강제
+                    for k, (k_s, k_e) in enumerate(self._ts_cache):   # 그 줄에 고정돼 있던 겹친 자막은 자동으로 비켜남
+                        if k not in drag["group"] and self.subtitles[k].get("_lane") == lane \
+                                and None not in (k_s, k_e) and k_s < t_e and t_s < k_e:
+                            del self.subtitles[k]["_lane"]
                     changed.append(j)
             if changed:
+                self._wf_lanes_src = None   # 줄 다시 배정
                 self._commit_undo(drag["undo_snap"])
                 self._unsaved = True
                 if drag["mode"] in ("head_start", "head_end"):
@@ -1221,8 +1247,8 @@ class TimelineMixin:
 
     def _pb_right_click(self, event):
         """재생바 우클릭 — 자막 바디/핸들 위일 때만 자막 행과 동일한
-        컨텍스트 메뉴(선택 포함)를 띄운다. (레이어/자막 추가·나누기는
-        타임라인 상단 버튼으로 이동함)"""
+        컨텍스트 메뉴(선택 포함)를 띄운다. (자막 추가·나누기는
+        타임라인 아래 버튼)"""
         hit = self._wf_hit_test(event.x, event.y)
 
         if hit["type"] in ("handle", "body"):
@@ -1297,14 +1323,14 @@ class TimelineMixin:
             self.after(0, _apply)
         threading.Thread(target=_worker, daemon=True).start()
 
-    # ── 트랙 헤더 (재생바 왼쪽: 레이어 이름·추가·제거, 파일명) ──
-    def _draw_track_header(self, num_lanes, lane_h, ch):
-        """트랙 헤더: 레이어 이름·×·'+ 레이어'·파일명."""
+    # ── 헤더 (재생바 왼쪽: 겹친 자막 수, 파일명) ──
+    def _draw_track_header(self, sub_h, ch):
+        """'자막' · 겹침 수(누르면 다음 겹친 자막으로) · 파일명."""
         c = getattr(self, "_track_hdr", None)
         if c is None:
             return
-        can_add = num_lanes < self._WF_ABS_MAX_LANES
-        key = (num_lanes, lane_h, ch, can_add)
+        laps = len(self._wf_overlaps)
+        key = (sub_h, ch, laps)
         if key == self._track_hdr_key:
             return
         self._track_hdr_key = key
@@ -1313,30 +1339,16 @@ class TimelineMixin:
             c.configure(height=ch)
         # 파일명 레이블(창 항목)은 지우지 않고 위치만 옮긴다 — 지웠다 다시 붙이면 깜빡인다
         c.delete("hdr")
-        zones = []
-        for i in range(num_lanes):
-            y0 = i * lane_h
-            c.create_rectangle(0, y0, w + 2, y0 + lane_h, fill="#131318", outline="#1E1E2A",
-                               tags="hdr")
-            c.create_text(10, y0 + lane_h / 2, text=f"레이어 {i + 1}", anchor="w",
-                          fill=FG_DIM, font=(theme.FONT_FAMILY, 8), tags="hdr")
-            if i == num_lanes - 1 and num_lanes > 1:
-                c.create_text(w - 12, y0 + lane_h / 2, text="×", fill="#8A8A9A",
-                              font=(theme.FONT_FAMILY, 10), tags="hdr")
-                zones.append((w - 24, y0, w + 2, y0 + lane_h, "remove"))
-        y = num_lanes * lane_h + 1
-        if can_add:
-            c.create_text(10, y + 11, text="+ 레이어", anchor="w", fill=ACCENT,
-                          font=(theme.FONT_FAMILY, 8, "bold"), tags="hdr")
-            zones.append((0, y, w + 2, y + 22, "add"))
-            y += 22
-        c.create_line(6, y + 1, w - 6, y + 1, fill="#24243A", tags="hdr")
+        c.create_text(10, 13, text="자막", anchor="w", fill=FG_DIM, font=(theme.FONT_FAMILY, 8), tags="hdr")
+        c.create_text(10, 34, text=f"겹침 {laps}곳" if laps else "겹침 없음", anchor="w",
+                      fill=FG if laps else FG_DIM, tags="hdr",
+                      font=(theme.FONT_FAMILY, 8, "underline") if laps else (theme.FONT_FAMILY, 8))
+        self._track_hdr_zones = [(0, 24, w + 2, 46, "overlap")] if laps else []
+        c.create_line(0, sub_h + 1, w + 2, sub_h + 1, fill="#111111", tags="hdr")
         if not c.find_withtag("media"):
-            c.create_window(8, y + 6, window=self.lbl_media, anchor="nw", width=w - 12,
-                            tags="media")
+            c.create_window(8, sub_h + 7, window=self.lbl_media, anchor="nw", width=w - 12, tags="media")
         else:
-            c.coords("media", 8, y + 6)
-        self._track_hdr_zones = zones
+            c.coords("media", 8, sub_h + 7)
 
     def _set_media_label(self, name=None):
         """트랙 헤더 파일명 (한 줄로 줄이고 전체 이름은 툴팁)."""
@@ -1344,7 +1356,7 @@ class TimelineMixin:
         if not getattr(self, "_media_tip", None):
             self._media_tip = Tooltip(self.lbl_media, "", delay=300)
         if not name:
-            self.lbl_media.configure(text="🎵\n미디어 없음", fg=FG_DIM)
+            self.lbl_media.configure(text="미디어 없음", fg=FG_DIM)
             self._media_tip._text = ("음성/영상 파일을 창에 끌어다 놓거나\n"
                                      "파일 열기로 불러오세요 (mp3, mp4, wav 등)")
             return
@@ -1355,7 +1367,7 @@ class TimelineMixin:
             while short and font.measure(short + "…") > max_w:
                 short = short[:-1]
             short += "…"
-        self.lbl_media.configure(text=f"🎵\n{short}", fg=FG_DIM)   # 레이어 이름과 같은 색
+        self.lbl_media.configure(text=short, fg=FG_DIM)
         self._media_tip._text = name
 
     def _track_hdr_zone(self, e):
@@ -1369,31 +1381,9 @@ class TimelineMixin:
 
     def _track_hdr_click(self, e):
         action = self._track_hdr_zone(e)
-        if action == "add":
-            self._wf_add_layer()
-        elif action == "remove":
-            self._wf_remove_layer()
+        if action == "overlap":
+            self._goto_next_overlap()
         self.focus_set()   # 스페이스바가 다른 곳에 먹히지 않도록
-
-    def _wf_add_layer(self):
-        """재생바 자막 레인을 하나 더 늘린다(수동, 절대 상한까지)."""
-        cur = getattr(self, "_wf_manual_lanes", 1)
-        if cur >= self._WF_ABS_MAX_LANES:
-            return
-        self._wf_manual_lanes = cur + 1
-        self._wf_lanes_src = None   # 레인 재계산 강제
-        self._wf_img_cache = None
-        self._pb_redraw()
-
-    def _wf_remove_layer(self):
-        """재생바 자막 레인을 하나 줄인다(최소 1)."""
-        cur = getattr(self, "_wf_manual_lanes", 1)
-        if cur <= 1:
-            return
-        self._wf_manual_lanes = cur - 1
-        self._wf_lanes_src = None   # 레인 재계산 강제
-        self._wf_img_cache = None
-        self._pb_redraw()
 
     def _seek_edge(self, direction):
         """재생 위치를 앞(-1)/뒤(1)의 가장 가까운 자막 시작·끝으로 옮긴다. 시작이면 그 자막 선택."""
@@ -1468,12 +1458,12 @@ class TimelineMixin:
         cw = c.winfo_width(); ch = c.winfo_height()
         if cw <= 1: return
         c.delete("all")
-        c.create_rectangle(0, 0, cw, ch, fill="#1A1A2A", outline="")
+        c.create_rectangle(0, 0, cw, ch, fill="#1B1B1B", outline="")
         if self._wf_zoom <= 1.0: return
         start, end = self._wf_view_range()
         x1 = int(start * cw)
         x2 = max(x1+12, int(end * cw))
-        c.create_rectangle(x1, 1, x2, ch-1, fill="#3A3A5A", outline="#555577")
+        c.create_rectangle(x1, 1, x2, ch-1, fill="#4A4A4A", outline="#A4A4A4")
 
     def _wf_hsb_press(self, e):
         self._wf_hsb_dragging = True
@@ -1486,7 +1476,7 @@ class TimelineMixin:
         if cw <= 1: return
         span = 1.0 / max(1.0, self._wf_zoom)
         self._wf_offset = max(0.0, min(self._wf_hsb_off0 + (e.x - self._wf_hsb_drag_x0) / cw, 1.0 - span))
-        self._pb_redraw()
+        self._schedule_tl_redraw()
 
     def _wf_hsb_release(self, e):
         self._wf_hsb_dragging = False
@@ -1498,7 +1488,7 @@ class TimelineMixin:
         step  = span * 0.2 if (e.state & 0x1) else span * 0.03
         delta = -step if e.delta > 0 else step
         self._wf_offset = max(0.0, min(self._wf_offset + delta, 1.0 - span))
-        self._pb_redraw()
+        self._schedule_tl_redraw()
         return "break"
 
 
@@ -1531,14 +1521,14 @@ class TimelineMixin:
         self._wf_zoom = min(float(self._wf_max_zoom()), self._wf_zoom * 1.5)
         self._wf_adjust_offset(old_zoom, pivot)
         self._update_zoom_label()
-        self._pb_redraw()
+        self._schedule_tl_redraw()
 
     def _wf_zoom_out(self, pivot=None):
         old_zoom = self._wf_zoom
         self._wf_zoom = max(1.0, self._wf_zoom / 1.5)
         self._wf_adjust_offset(old_zoom, pivot)
         self._update_zoom_label()
-        self._pb_redraw()
+        self._schedule_tl_redraw()
 
     def _wf_adjust_offset(self, old_zoom, pivot=None):
         """줌 변경 후 pivot 비율이 같은 화면 위치에 유지되도록 offset 조정.
@@ -1584,11 +1574,11 @@ class TimelineMixin:
 
         # 트랙 배경 (라운드 효과는 rect로 근사)
         c.create_rectangle(0, track_y - 4, cw, track_y + 4,
-                           fill="#2A2A2A", outline="", tags="track")
+                           fill="#444444", outline="", tags="track")
         # 채워진 부분 — ACCENT보다 약간 어두운 단일 색, 100% 넘은 부분은 주황
         if filled > 0:
             c.create_rectangle(0, track_y - 4, min(filled, x100), track_y + 4,
-                               fill="#7A5FB0", outline="", tags="fill")
+                               fill="#A8A8A8", outline="", tags="fill")
         if filled > x100:
             c.create_rectangle(x100, track_y - 4, filled, track_y + 4,
                                fill="#C0803A", outline="", tags="fill")

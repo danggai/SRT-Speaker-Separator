@@ -243,12 +243,11 @@ class FileMixin:
         self._try_load_sibling_media(path)
 
     def _add_lane_meta(self, meta):
-        """레이어 수와 자막별 레이어를 메타에 기록."""
-        n = getattr(self, "_wf_manual_lanes", 1)
-        if n > 1:
-            meta["lanes"] = n
-            meta["sub_lanes"] = [s.get("_lane", 0) if isinstance(s.get("_lane"), int) else 0
-                                 for s in self.subtitles]
+        """직접 옮긴 자막의 타임라인 줄을 메타에 기록 (자동 배치는 None)."""
+        lanes = [s["_lane"] if isinstance(s.get("_lane"), int) else None for s in self.subtitles]
+        if any(ln is not None for ln in lanes):
+            meta["lanes"] = getattr(self, "_wf_num_lanes", 2)
+            meta["sub_lanes"] = lanes
         # 화자 분석이 자동으로 정한 줄·확인 필요 줄 (다시 분석할 때 직접 지정한 줄만 기준으로 쓰도록)
         if len(getattr(self, "_wf_tracks", ())) > 1:   # 파형 줄별 트랙
             meta["wave_tracks"] = self._wf_row_tracks()
@@ -260,9 +259,8 @@ class FileMixin:
             meta["check_lines"] = [i for i, s in enumerate(self.subtitles) if s.get("_check")]
 
     def _restore_lanes(self, meta):
-        """메타의 레이어 수와 자막별 레이어를 복원."""
-        n = meta.get("lanes", 1)
-        self._wf_manual_lanes = max(1, min(n, self._WF_ABS_MAX_LANES)) if isinstance(n, int) else 1
+        """메타의 자막별 타임라인 줄을 복원."""
+        self._wf_num_lanes = 0   # 이 파일에 필요한 줄 수로 다시 계산
         wt = meta.get("wave_tracks")
         self._wf_rows_saved = [t for t in wt if isinstance(t, int)] if isinstance(wt, list) else None
         tracks = getattr(self, "_wf_tracks", ())
@@ -272,8 +270,9 @@ class FileMixin:
                 self._wf_set_rows(rows)
         sub_lanes = meta.get("sub_lanes")
         if isinstance(sub_lanes, list) and len(sub_lanes) == len(self.subtitles):
+            old = None not in sub_lanes   # 1.7 이전 파일은 자동 배치도 숫자로 저장돼 있어 0은 자동으로 봄
             for sub, ln in zip(self.subtitles, sub_lanes):
-                if isinstance(ln, int):
+                if isinstance(ln, int) and not (old and ln == 0):
                     sub["_lane"] = ln
         n_sub = len(self.subtitles)
         wg = meta.get("word_gaps")
@@ -428,13 +427,11 @@ class FileMixin:
         total      = len(self.subtitles)
         unassigned = sum(1 for s in self.subtitles if not s["speaker"])
         if total == 0:
-            self.lbl_count.configure(text="", fg="#FF9A5C")
+            self.lbl_count.set_todo("", False)
         elif unassigned == 0:
-            self.lbl_count.configure(
-                text=f"✓  미지정 없음", fg="#6FCF97")
+            self.lbl_count.set_todo("미지정 없음", False)
         else:
-            self.lbl_count.configure(
-                text=f"▼  미지정 {unassigned}개", fg="#FF9A5C")
+            self.lbl_count.set_todo(f"미지정 {unassigned}줄", True)
         self._update_check_count()
 
     def _update_check_count(self):
@@ -444,9 +441,9 @@ class FileMixin:
             return
         n = sum(1 for s in self.subtitles if s.get("_check"))
         if n:
-            lbl.configure(text=f"?  확인 필요 {n}줄")
+            lbl.set_todo(f"확인 필요 {n}줄", True)
             if not lbl.winfo_ismapped():
-                lbl.pack(side="right", padx=(0, 12), pady=8, after=self.lbl_count)
+                lbl.pack(side="right", padx=(0, 6), pady=8, after=self.lbl_count)
         elif lbl.winfo_ismapped():
             lbl.pack_forget()
         self._fit_toolbar()   # 카운터가 생기거나 사라지면 툴바 폭이 바뀜
@@ -486,6 +483,15 @@ class FileMixin:
         if not self.subtitles:
             messagebox.showwarning("내보내기", "내보낼 자막이 없어요.", parent=self)
             return
+        unassigned = sum(1 for s in self.subtitles if not s["speaker"])
+        if unassigned:
+            go = messagebox.askyesnocancel(
+                "내보내기", f"화자가 없는 자막이 {unassigned}줄 있어요.\n그대로 내보내면 _untagged.srt 파일로 따로 저장돼요.",
+                parent=self, yes="그 줄로 가기", no="그대로 내보내기")
+            if go:
+                self._goto_next_unassigned()
+            if go or go is None:
+                return
         src = getattr(self, "save_path", None) or self.filepath
         init_dir = os.path.dirname(os.path.abspath(src)) if src else ""
         if init_dir and os.path.normcase(init_dir) == os.path.normcase(

@@ -216,12 +216,14 @@ def wheel_over_dialog_does_not_scroll_table_behind(app):
         ev = Ev(w, 5, 5)
         ev.delta = -120
         app._on_mousewheel(ev)
+    pump(0.05)
     eq(app._vscroll_top, 0, "창이 떠 있는데 뒤의 자막이 스크롤됨")
     win.destroy()
     pump(0.2)
     ev = Ev(app.canvas, 5, 5)
     ev.delta = -120
     app._on_mousewheel(ev)
+    pump(0.05)
     expect(app._vscroll_top > 0, "창을 닫으면 다시 스크롤돼야 해요")
 
 

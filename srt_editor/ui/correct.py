@@ -178,7 +178,7 @@ class CorrectionMixin:
         def _to_names():
             _close()
             self._open_name_review()
-        flat_button(right_box, "이름 검수", _to_names, bg=BG3, hover="#33333C",
+        flat_button(right_box, "이름 검수", _to_names, bg=BG3, hover="#404040",
                     padx=14, pady=6).pack(side="right", padx=(8, 0))
         if getattr(self, "media_path", None):
             check_btn = flat_button(right_box, "음성으로 다시 확인", _audio_check,
@@ -211,11 +211,11 @@ class CorrectionMixin:
             win.destroy()
         win.protocol("WM_DELETE_WINDOW", _close)
 
-        flat_button(footer, "전체 켜기/끄기", _toggle_all, bg=BG3, hover="#33333C",
+        flat_button(footer, "전체 켜기/끄기", _toggle_all, bg=BG3, hover="#404040",
                     padx=14, pady=6).pack(side="left")
-        flat_button(footer, "닫기", _close, bg=BG3, hover="#33333C",
+        flat_button(footer, "닫기", _close, bg=BG3, hover="#404040",
                     padx=16, pady=6).pack(side="right")
-        flat_button(footer, "선택한 줄 고치기", _apply, bg=ACCENT, fg="white", hover="#AE96E2",
+        flat_button(footer, "선택한 줄 고치기", _apply, bg=ACCENT, fg="white", hover="#9A80C8",
                     font=(theme.FONT_FAMILY, 9, "bold"), padx=16, pady=6
                     ).pack(side="right", padx=(0, 8))
 

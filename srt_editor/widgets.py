@@ -53,7 +53,7 @@ class Tooltip:
         outer = tk.Frame(tw, bg=BORDER, bd=0)
         outer.pack()
         tk.Label(outer, text=self._text,
-                 bg="#252535", fg="#CCCCDD",
+                 bg="#111111", fg="#D8D8D8",
                  font=(theme.FONT_FAMILY, 9),
                  padx=8, pady=5,
                  justify="left",
@@ -79,7 +79,7 @@ class PurpleSlider(tk.Canvas):
 
     def __init__(self, parent, from_=0, to=100, value=None,
                  width=200, height=18, command=None,
-                 bg=BG, track_color="#2A2A2A", fill_color="#7A5FB0",
+                 bg=BG, track_color="#444444", fill_color="#A8A8A8",
                  handle_color="white", handle_outline="#555555", **kwargs):
         super().__init__(parent, width=width, height=height, bg=bg,
                           highlightthickness=0, cursor="hand2", **kwargs)
@@ -257,7 +257,7 @@ class _ColorPickerDialog:
         tk.Button(btn_row, text="확인",
                   bg=ACCENT, fg="white", relief="flat", bd=0,
                   font=(theme.FONT_FAMILY, 10, "bold"), padx=18, pady=6,
-                  cursor="hand2", activebackground="#7B5FB4",
+                  cursor="hand2", activebackground="#6F569C",
                   command=self._ok).pack(side="right", padx=(6, 0))
         tk.Button(btn_row, text="취소",
                   bg=BG3, fg=FG_DIM, relief="flat", bd=0,
@@ -830,11 +830,11 @@ def show_toast(root, text, duration_ms=1600, icon="✓"):
         win.attributes("-alpha", 0.0)
     except tk.TclError:
         pass
-    box = tk.Frame(win, bg="#2A2A33", highlightthickness=1, highlightbackground=ACCENT)
+    box = tk.Frame(win, bg="#363636", highlightthickness=1, highlightbackground=ACCENT)
     box.pack()
-    tk.Label(box, text=icon, bg="#2A2A33", fg="#7FD48F" if icon == "✓" else ACCENT,
+    tk.Label(box, text=icon, bg="#363636", fg="#7FD48F" if icon == "✓" else ACCENT,
              font=(theme.FONT_FAMILY, 11, "bold")).pack(side="left", padx=(14, 6), pady=8)
-    tk.Label(box, text=text, bg="#2A2A33", fg=FG,
+    tk.Label(box, text=text, bg="#363636", fg=FG,
              font=(theme.FONT_FAMILY, 10)).pack(side="left", padx=(0, 16), pady=8)
     win.update_idletasks()
     x = root.winfo_rootx() + (root.winfo_width() - win.winfo_reqwidth()) // 2
@@ -882,7 +882,7 @@ def rounded_rect_image(w, h, r, fill, outline=None, width=1):
     if key not in _IMG_CACHE:
         im = Image.new("RGBA", (w * _SS, h * _SS), (0, 0, 0, 0))
         ImageDraw.Draw(im).rounded_rectangle(
-            [0, 0, w * _SS - 1, h * _SS - 1], radius=r * _SS, fill=_hex_rgba(fill),
+            [0, 0, w * _SS - 1, h * _SS - 1], radius=r * _SS, fill=_hex_rgba(fill) if fill else None,
             outline=_hex_rgba(outline) if outline else None,
             width=width * _SS if outline else 0)
         _IMG_CACHE[key] = ImageTk.PhotoImage(im.resize((w, h), Image.LANCZOS))
@@ -942,11 +942,114 @@ def _icon_image(kind, size, fg, circle=None, hover_bg=None):
     return photo
 
 
+# 선 아이콘 (20×20 좌표): p=꺾은선, c=원, a=호(중심, 반지름, 시작·끝 각도)
+_LINE_ICONS = {
+    "open": [("p", (2, 16), (2, 4), (7, 4), (9, 6), (16, 6), (16, 9)), ("p", (2, 16), (5, 9), (18, 9), (15, 16), (2, 16))],
+    "save": [("p", (3, 3), (14, 3), (17, 6), (17, 17), (3, 17), (3, 3)), ("p", (6, 3), (6, 8), (13, 8), (13, 3)),
+             ("p", (6, 17), (6, 12), (14, 12), (14, 17))],
+    "save_as": [("p", (9, 17), (3, 17), (3, 3), (14, 3), (17, 6), (17, 9)), ("p", (6, 3), (6, 7), (12, 7), (12, 3)),
+                ("p", (11, 17), (12, 14), (17, 9), (19, 11), (14, 16), (11, 17))],
+    "undo": [("p", (7, 4), (3, 8), (7, 12)), ("p", (3, 8), (12, 8)), ("a", 12, 12, 4, -90, 90), ("p", (12, 16), (8, 16))],
+    "redo": [("p", (13, 4), (17, 8), (13, 12)), ("p", (17, 8), (8, 8)), ("a", 8, 12, 4, 90, 270), ("p", (8, 16), (12, 16))],
+    "caption": [("p", (2, 4), (18, 4), (18, 16), (2, 16), (2, 4)), ("p", (5, 9), (9, 9)), ("p", (11, 9), (15, 9)),
+                ("p", (5, 12.5), (12, 12.5))],
+    "speakers": [("c", 7, 7, 3), ("a", 7, 17, 5.5, 180, 360), ("p", (14, 5), (14, 10)), ("p", (17, 3), (17, 12))],
+    "speakers_again": [("a", 10, 7, 4, 180, 400), ("p", (13, 9.6), (10, 11.5), (10, 13)), ("p", (10, 16.5), (10, 16.6))],
+    "pen": [("p", (3, 17), (4, 13), (14, 3), (17, 6), (7, 16), (3, 17)), ("p", (12, 5), (15, 8))],
+    "video": [("p", (2, 4), (18, 4), (18, 16), (2, 16), (2, 4)), ("p", (8, 7.5), (8, 12.5), (12.5, 10), (8, 7.5))],
+    "home": [("p", (3, 9), (10, 3), (17, 9), (17, 17), (12, 17), (12, 12), (8, 12), (8, 17), (3, 17), (3, 9))],
+    "keys": [("p", (2, 5), (18, 5), (18, 15), (2, 15), (2, 5)), ("p", (6, 12), (14, 12)), ("p", (5, 8.5), (5.1, 8.5)),
+             ("p", (8.3, 8.5), (8.4, 8.5)), ("p", (11.7, 8.5), (11.8, 8.5)), ("p", (15, 8.5), (15.1, 8.5))],
+    "settings": [("p", (2, 6), (11, 6)), ("p", (15, 6), (18, 6)), ("c", 13, 6, 2), ("p", (2, 14), (5, 14)),
+                 ("p", (9, 14), (18, 14)), ("c", 7, 14, 2)],
+    "export": [("p", (10, 13), (10, 3)), ("p", (6, 7), (10, 3), (14, 7)), ("p", (3, 11), (3, 17), (17, 17), (17, 11))],
+    "trash": [("p", (3, 5), (17, 5)), ("p", (7, 5), (7, 2.5), (13, 2.5), (13, 5)), ("p", (4.5, 5), (5.5, 17), (14.5, 17), (15.5, 5)),
+              ("p", (8.3, 8.5), (8.3, 13.5)), ("p", (11.7, 8.5), (11.7, 13.5))],
+}
+
+
+def line_icon(kind, size, color):
+    """선 아이콘 이미지 (안티앨리어싱, 캐시)."""
+    from PIL import Image, ImageDraw, ImageTk
+    key = ("line", kind, size, color)
+    if key not in _IMG_CACHE:
+        k = size * _SS / 20
+        lw = max(_SS, round(1.5 * k))
+        im = Image.new("RGBA", (size * _SS, size * _SS), _hex_rgba(color)[:3] + (0,))
+        d, col = ImageDraw.Draw(im), _hex_rgba(color)
+        for op, *v in _LINE_ICONS[kind]:
+            if op == "p":
+                pts = [(x * k, y * k) for x, y in v]
+                d.line(pts, fill=col, width=lw)
+                for x, y in pts:   # 끝과 꺾이는 곳을 둥글게
+                    d.ellipse([x - lw / 2, y - lw / 2, x + lw / 2, y + lw / 2], fill=col)
+            else:
+                x, y, r = (n * k for n in v[:3])
+                o = r + lw / 2
+                d.arc([x - o, y - o, x + o, y + o], *(v[3:] or (0, 360)), fill=col, width=lw)
+        _IMG_CACHE[key] = ImageTk.PhotoImage(im.resize((size, size), Image.LANCZOS))
+    return _IMG_CACHE[key]
+
+
+class SpeakerPicker(PopupMenu):
+    """전체 화자를 색·단축키와 함께 여러 칸으로 보여 주는 팝업. items: [(이름, 색, 단축키)]"""
+
+    def __init__(self, root, items, current, on_pick):
+        super().__init__(root)
+        self._speakers, self._current, self._on_pick = items, current, on_pick
+
+    def show(self, right, top, bottom):
+        """오른쪽 끝을 right에 맞춰 bottom 아래에 (자리가 없으면 top 위에) 띄운다."""
+        self._show(right, bottom)
+        win = self._win
+        w, h = win.winfo_reqwidth(), win.winfo_reqheight()
+        y = bottom if bottom + h <= win.winfo_screenheight() else max(0, top - h)
+        win.geometry(f"+{max(0, right - w)}+{y}")
+        from .ui.speakers import SHIFT_DIGITS
+        keys = [f"<Key-{(i + 1) % 10}>" for i in range(10)] + [f"<{k}>" for k in SHIFT_DIGITS]
+        for seq, (name, _, _) in zip(keys, self._speakers):
+            win.bind(seq, lambda e, v=name: self._pick(v))
+        win.bind("<grave>", lambda e: self._pick(""))
+
+    def _pick(self, val):
+        self._destroy()
+        self._on_pick(val)
+
+    def _cell(self, parent, name, color, key, val):
+        base = "#565656" if val == self._current else BG3
+        cell = tk.Frame(parent, bg=base, cursor="hand2")
+        if color:
+            tk.Label(cell, image=rounded_rect_image(10, 10, 1, color), bg=base, bd=0).pack(side="left", padx=(9, 7), pady=7)
+        tk.Label(cell, text=name, bg=base, fg=FG if color else FG_DIM, bd=0, anchor="w",
+                 font=(theme.FONT_FAMILY, 9)).pack(side="left", padx=(0 if color else 9, 10), pady=6)
+        tk.Label(cell, text=key, bg=base, fg=FG_DIM, bd=0, font=(theme.FONT_FAMILY, 8)).pack(side="right", padx=(0, 9))
+
+        def paint(bg):
+            for w in (cell, *cell.winfo_children()):
+                w.configure(bg=bg)
+        for w in (cell, *cell.winfo_children()):
+            w.bind("<Enter>", lambda e: paint("#484848"))
+            w.bind("<Leave>", lambda e: paint(base))
+            w.bind("<ButtonRelease-1>", lambda e: self._pick(val))
+        return cell
+
+    def _build_items(self, parent, win):
+        cols = 3 if len(self._speakers) <= 45 else 5
+        grid = tk.Frame(parent, bg=BG3)
+        grid.pack(fill="x", padx=5, pady=(5, 0))
+        for c in range(cols):
+            grid.columnconfigure(c, weight=1, minsize=94, uniform="spk")
+        for i, (name, color, key) in enumerate(self._speakers):
+            self._cell(grid, name, color, key, name).grid(row=i // cols, column=i % cols, sticky="ew", padx=1, pady=1)
+        tk.Frame(parent, bg="#4A4A4A", height=1).pack(fill="x", padx=6, pady=(5, 0))
+        self._cell(parent, "지정 안 함", "", "`", "").pack(fill="x", padx=6, pady=5)
+
+
 class FlatButton(tk.Canvas):
     """둥근 모서리의 평평한 버튼 (안티앨리어싱, 글자를 바꾸면 크기도 맞춰짐)."""
 
     def __init__(self, parent, text, command, bg, fg=FG, hover=BG3, font=None,
-                 padx=10, pady=3):
+                 padx=10, pady=3, icon=None):
         try:
             outer = parent.cget("bg")   # 모서리 바깥은 부모 배경과 같게
         except tk.TclError:
@@ -958,6 +1061,11 @@ class FlatButton(tk.Canvas):
         self._outer, self._hovering = outer, False
         self.create_image(0, 0, anchor="nw", tags="box")
         self.create_text(0, 0, text=text, fill=fg, font=self._font, tags="label")
+        self._icon_w = 0   # 글자 앞 선 아이콘 폭 (간격 포함)
+        if icon:
+            size = round(self._font.metrics("linespace") * 0.8)
+            self.create_image(0, 0, anchor="w", image=line_icon(icon, size, fg), tags="icon")
+            self._icon_w = size + 5
         self.bind("<Enter>", lambda e: self._set_hover(True))
         self.bind("<Leave>", lambda e: self._set_hover(False))
         # 버튼 위에서 뗐을 때만 실행
@@ -978,11 +1086,12 @@ class FlatButton(tk.Canvas):
         self.itemconfigure("box", image=rounded_rect_image(w, h, min(theme.ON_RADIUS, h // 2), fill))
 
     def _relayout(self):
-        w = self._font.measure(self.itemcget("label", "text")) + 2 * self._padx
+        w = self._font.measure(self.itemcget("label", "text")) + 2 * self._padx + self._icon_w
         h = self._font.metrics("linespace") + 2 * self._pady
         self._wh = (w, h)
         tk.Canvas.configure(self, width=w, height=h)
-        self.coords("label", w / 2, h / 2)
+        self.coords("label", (w + self._icon_w) / 2, h / 2)
+        self.coords("icon", self._padx, h / 2)
         self._paint_box()
 
     def configure(self, cnf=None, **kw):
@@ -1043,10 +1152,10 @@ class IconButton(tk.Canvas):
     config = configure
 
 
-def flat_button(parent, text, command, bg, fg=FG, hover=BG3, font=None, padx=10, pady=3):
+def flat_button(parent, text, command, bg, fg=FG, hover=BG3, font=None, padx=10, pady=3, icon=None):
     """테두리 없는 평평한 버튼 (마우스를 올리면 배경만 바뀜)."""
     return FlatButton(parent, text, command, bg, fg=fg, hover=hover, font=font,
-                      padx=padx, pady=pady)
+                      padx=padx, pady=pady, icon=icon)
 
 
 def _circle_image(d, color):
@@ -1091,7 +1200,7 @@ class ToggleSwitch(tk.Canvas):
     """켜기/끄기 스위치 (BooleanVar 연동, 미끄러지는 애니메이션)."""
 
     W, H = 40, 22
-    _OFF = "#3A3A44"
+    _OFF = "#4A4A4A"
 
     def __init__(self, parent, variable, command=None):
         super().__init__(parent, width=self.W, height=self.H, bg=parent.cget("bg"),
@@ -1201,7 +1310,7 @@ class DarkScrollbar(tk.Canvas):
     """어두운 테마용 얇은 세로 스크롤바 (tk.Scrollbar와 같은 command/set 규약)."""
 
     _PAD, _MIN_LEN, _THUMB_W = 2, 28, 6
-    _COLORS = ("#3A3A44", "#5A5A6E", "#6E5AA8")   # 평소 / 마우스 올림 / 끄는 중
+    _COLORS = ("#4A4A4A", "#6A6A6A", "#6E5AA8")   # 평소 / 마우스 올림 / 끄는 중
 
     def __init__(self, parent, command=None, width=12):
         super().__init__(parent, width=width, bg=parent.cget("bg"), highlightthickness=0, bd=0)
@@ -1310,7 +1419,7 @@ class CheckBox(tk.Frame):
     def _draw(self):
         on = bool(self._var.get())
         fill = ACCENT if on else BG3
-        outline = ACCENT if on else ("#8A8AA0" if self._hover else "#5A5A6E")
+        outline = ACCENT if on else ("#B4B4B4" if self._hover else "#6A6A6A")
         self._cv.itemconfigure("box", image=rounded_rect_image(self.S, self.S, 4, fill, outline))
         self._cv.itemconfigure("tick", state="normal" if on else "hidden")
 
@@ -1323,14 +1432,14 @@ class NumberStepper(tk.Frame):
         super().__init__(parent, bg=bg)
         self._var, self._lo, self._hi, self._cmd = variable, lo, hi, command
         self._text = tk.StringVar(value=str(variable.get()))
-        flat_button(self, "−", lambda: self._step(-1), bg=BG3, hover="#33333C",
+        flat_button(self, "−", lambda: self._step(-1), bg=BG3, hover="#404040",
                     padx=9, pady=3).pack(side="left")
         ent = tk.Entry(self, textvariable=self._text, width=width, justify="center", bg=BG3, fg=FG,
                        insertbackground=FG, relief="flat", highlightthickness=1,
                        highlightbackground=BORDER, highlightcolor=ACCENT,
                        font=(theme.FONT_FAMILY, 10))
         ent.pack(side="left", ipady=3, padx=4)
-        flat_button(self, "+", lambda: self._step(1), bg=BG3, hover="#33333C",
+        flat_button(self, "+", lambda: self._step(1), bg=BG3, hover="#404040",
                     padx=9, pady=3).pack(side="left")
         ent.bind("<Return>", lambda e: self._commit())
         ent.bind("<FocusOut>", lambda e: self._commit())
@@ -1414,7 +1523,7 @@ def ask_buttons(parent, title, message, buttons, kind=None, default=None):
         for k, part in enumerate(line.split("**")):
             if part:
                 hl = k % 2 == 1
-                tk.Label(row_, text=part, bg=BG, fg="#C4B2F2" if hl else FG, padx=0, bd=0,
+                tk.Label(row_, text=part, bg=BG, fg="#C4B4DE" if hl else FG, padx=0, bd=0,
                          font=(theme.FONT_FAMILY, 10, "bold" if hl else "normal")).pack(side="left")
     row = tk.Frame(win, bg=BG)
     row.pack(fill="x", padx=20, pady=(0, 16))
@@ -1425,10 +1534,10 @@ def ask_buttons(parent, title, message, buttons, kind=None, default=None):
         win.destroy()
     for i, (label, value) in enumerate(reversed(buttons)):
         if i == 0:
-            flat_button(row, label, lambda v=value: pick(v), bg=ACCENT, fg="white", hover="#AE96E2",
+            flat_button(row, label, lambda v=value: pick(v), bg=ACCENT, fg="white", hover="#9A80C8",
                         font=(theme.FONT_FAMILY, 10, "bold"), padx=18, pady=7).pack(side="right")
         else:
-            flat_button(row, label, lambda v=value: pick(v), bg=BG3, hover="#33333C",
+            flat_button(row, label, lambda v=value: pick(v), bg=BG3, hover="#404040",
                         font=(theme.FONT_FAMILY, 10), padx=16, pady=7).pack(side="right", padx=(0, 8))
     win.bind("<Return>", lambda e: pick(buttons[-1][1]))
     win.bind("<Escape>", lambda e: win.destroy())

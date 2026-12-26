@@ -3,7 +3,7 @@ import sys
 
 
 # ── Windows 다크 타이틀바 ─────────────────────────
-TITLEBAR_BG = "#202024"   # 툴바와 같은 색
+TITLEBAR_BG = "#2B2B2B"   # 툴바와 같은 색
 TITLEBAR_FG = "#E0E0E0"
 
 
@@ -47,21 +47,25 @@ def _apply_dark_titlebar(window):
 # ─────────────────────────────────────────────
 #  색상 팔레트 (화자별 자동 배정)
 # ─────────────────────────────────────────────
-# 색상 프리셋에서 서로 잘 구분되는 순서로 (기본 → 차분 → 밝게)
+# 앞쪽부터 배정. 보라 계열은 포인트 색과 헷갈리지 않게 맨 뒤
 SPEAKER_COLORS = [
-    "#D63838", "#387AD6", "#38D65F", "#D67C38",
-    "#8238D6", "#38D6C6", "#D1AD36", "#D63887",
-    "#9E4C4C", "#4C6E9E", "#4C9E60", "#9E704C",
-    "#724C9E", "#4C9E96", "#9E8B4C", "#9E4C75",
-    "#F28D8D", "#8DB7F2", "#8DF2A6", "#F2B98D",
-    "#BC8DF2", "#8DF2E8", "#F2DB8D", "#F28DBF",
+    "#EA7469", "#6EA8EE", "#A5D66F", "#F0B35A",
+    "#5CC9B8", "#EF8FB8", "#C9A27A", "#E6DC6A",
+    "#A9BCCD", "#DC8A4A", "#6FB57C", "#DBA9A4",
+    "#D63838", "#387AD6", "#38D65F", "#D1AD36",
+    "#38D6C6", "#D63887", "#9E704C", "#4C6E9E",
+    "#4C9E60", "#9E8B4C", "#BC8DF2", "#8238D6",
 ]
 
-BG        = "#1A1A1A"
-BG2       = "#141414"
-BG3       = "#242424"
-ACCENT    = "#9B7FD4"   # 연보라 포인트
+BG        = "#212121"
+BG2       = "#262626"
+BG3       = "#333333"
+ACCENT       = "#8468B5"   # 보라 포인트
+ACCENT_HOVER = "#9A80C8"
+ACCENT_TEXT  = "#B9A8D9"   # 어두운 바탕 위 보라 글자
 FG        = "#E0E0E0"
+
+
 def is_hex_color(c):
     """'#RRGGBB' 형식의 색 문자열인지."""
     try:
@@ -70,22 +74,22 @@ def is_hex_color(c):
         return False
 
 
-FG_DIM    = "#808080"
-FG_HINT   = "#707080"   # 안내·보조 설명 (FG_DIM보다 한 단계 흐림)
-FG_FAINT  = "#666678"   # 아직 선택 안 된 화자 버튼·사이드바 안내 (가장 흐림)
-BORDER    = "#333333"
-ROW_ODD   = "#1E1E1E"
-ROW_EVEN  = "#1A1A1A"
-ROW_SEL   = "#2D2040"   # 선택 시 연보라 tint (Treeview용)
-ROW_HL    = "#221A35"   # 행 하이라이트 배경 (아주 연한 보라)
-MEDIA_BG  = "#111111"
+FG_DIM    = "#A4A4A4"
+FG_HINT   = "#9A9A9A"   # 안내·보조 설명 (FG_DIM보다 한 단계 흐림)
+FG_FAINT  = "#929292"   # 아직 선택 안 된 화자 버튼·사이드바 안내 (가장 흐림)
+BORDER    = "#3C3C3C"
+ROW_ODD   = "#242424"
+ROW_EVEN  = "#212121"
+ROW_SEL   = "#424242"   # 선택 (Treeview용)
+ROW_HL    = "#424242"   # 선택한 행 배경
+MEDIA_BG  = "#262626"
 
 # 켜짐(ON) 상태 공통 스타일: 얇은 둥근 테두리 + 연한 보라 배경
-ON_BG       = "#2A2740"
-ON_BG_HOVER = "#33304A"
-ON_BORDER   = "#6E5AA8"
-ON_FG       = ACCENT
-ON_RADIUS   = 6
+ON_BG       = "#3A3445"
+ON_BG_HOVER = "#453E53"
+ON_BORDER   = "#8468B5"
+ON_FG       = ACCENT_TEXT
+ON_RADIUS   = 3
 
 
 def _pick_font(root=None):

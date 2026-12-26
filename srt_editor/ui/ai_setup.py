@@ -131,10 +131,10 @@ class AISetupMixin:
                 self.after(0, lambda: _finish(info, err))
             threading.Thread(target=work, daemon=True).start()
 
-        start_btn = flat_button(footer, "설치 시작", _start, bg=ACCENT, fg="white", hover="#AE96E2",
+        start_btn = flat_button(footer, "설치 시작", _start, bg=ACCENT, fg="white", hover="#9A80C8",
                                 font=(theme.FONT_FAMILY, 10, "bold"), padx=22, pady=8)
         start_btn.pack(side="right")
-        flat_button(footer, "취소", _cancel, bg=BG3, hover="#33333C",
+        flat_button(footer, "취소", _cancel, bg=BG3, hover="#404040",
                     font=(theme.FONT_FAMILY, 10), padx=18, pady=8).pack(side="right", padx=(0, 8))
         win.protocol("WM_DELETE_WINDOW", _cancel)
         present_dialog(win, self)
@@ -144,7 +144,7 @@ class AISetupMixin:
         """설정 → 저장 공간의 'AI 부품' 카드: 상태와 설치·다시 설치·삭제."""
         card = self._settings_card(parent, "AI 부품")
         left, right = self._settings_row(card, "AI", "AI 부품", "자동 자막·화자 분석용")
-        info_lbl = tk.Label(left, text="", bg=BG2, fg=ACCENT, anchor="w", justify="left",
+        info_lbl = tk.Label(left, text="", bg=BG2, fg=theme.ACCENT_TEXT, anchor="w", justify="left",
                             font=(theme.FONT_FAMILY, 9, "bold"))
         info_lbl.pack(fill="x", pady=(4, 0))
 
@@ -162,17 +162,17 @@ class AISetupMixin:
                         text=f"설치됨  ·  {dev}  ·  {_fmt_gb(sz)}"))
                 threading.Thread(target=size, daemon=True).start()
                 flat_button(right, "다시 설치", lambda: self._open_ai_install_dialog(on_done=_refresh),
-                            bg=BG3, hover="#33333C", padx=12, pady=6).pack(side="left", padx=(0, 6))
+                            bg=BG3, hover="#404040", padx=12, pady=6).pack(side="left", padx=(0, 6))
                 flat_button(right, "삭제", _remove, bg="#5A2A2E", fg="#FFD8D8", hover="#6E3438",
                             padx=12, pady=6).pack(side="left")
             elif ai_runtime.ai_python():
                 info_lbl.configure(text="개발 환경 파이썬 사용 중")
                 flat_button(right, "따로 설치", lambda: self._open_ai_install_dialog(on_done=_refresh),
-                            bg=BG3, hover="#33333C", padx=12, pady=6).pack(side="left")
+                            bg=BG3, hover="#404040", padx=12, pady=6).pack(side="left")
             else:
                 info_lbl.configure(text="설치 안 됨", fg=FG_DIM)
                 flat_button(right, "설치", lambda: self._open_ai_install_dialog(on_done=_refresh),
-                            bg=ACCENT, fg="white", hover="#AE96E2", padx=14, pady=6).pack(side="left")
+                            bg=ACCENT, fg="white", hover="#9A80C8", padx=14, pady=6).pack(side="left")
 
         def _remove():
             if messagebox.askyesno("AI 부품 삭제", "AI 부품을 지울까요?", parent=parent.winfo_toplevel(), yes="삭제", no="취소"):

@@ -396,14 +396,34 @@ def auto_color_conflict_with_pinned_color_is_reassigned(app):
 
 
 @test
-def many_speakers_show_all_buttons_and_sidebar_scrolls(app):
+def many_speakers_show_near_ones_and_full_list(app):
     make_speakers(app, 15)
     app._auto_resize_speaker_col()
     app._relayout()
     app._fill_slots(0)
     pump(0.3)
     wi = app._slot_widgets[0]
-    eq(len(wi["pill_x"]), 15, "화자 칸이 자동으로 넓어져서 모든 화자 버튼이 보여야 해요")
+    from srt_editor.widgets import PopupMenu
+    eq(app._get_col_positions()["speaker"][1], app._SPK_COL_MAX, "화자 칸은 정한 폭까지만")
+    n = len(wi["pill_values"])
+    eq(len(wi["pill_x"]), n, "잘리는 버튼 없음")
+    eq(wi["pill_values"][0], app.subtitles[0]["speaker"], "지정된 화자가 맨 앞")
+    eq(wi["pill_labels"][-1], f"+{len(app.speakers) - (n - 2) - bool(app.subtitles[0]['speaker'])}", "나머지 화자 수")
+    app.focus_force()   # 창에 포커스가 없으면 팝업이 바로 닫힘
+    pump(0.05)
+    app._slot_pill_click(0, n - 1)
+    pump(0.05)
+    expect(type(PopupMenu._active).__name__ == "SpeakerPicker", "+N을 누르면 전체 화자")
+    PopupMenu._active._pick("화자15")
+    eq(app.subtitles[0]["speaker"], "화자15", "목록에서 지정")
+    eq(app._slot_widgets[0]["pill_values"][0], "화자15")
+    near = app._slot_widgets[0]["pill_values"][1]
+    app._slot_pill_click(0, 1)
+    eq(app.subtitles[0]["speaker"], near, "가까운 화자는 한 번에 지정")
+    app._slot_pill_click(0, 0)
+    pump(0.05)
+    PopupMenu._active._pick("")
+    eq((app.subtitles[0]["speaker"], app._slot_widgets[0]["pill_labels"][0]), ("", "미지정"), "지정 안 함")
     app.update_idletasks()
     inner_h = app.speaker_inner.winfo_reqheight()
     view_h = app._spk_canvas.winfo_height()

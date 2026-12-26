@@ -114,7 +114,7 @@ _SYM = {"grave": "`", "asciitilde": "`", "minus": "-", "underscore": "-", "equal
         "ampersand": "7", "asterisk": "8", "parenleft": "9", "parenright": "0", "Insert": "Ins"}
 
 _DEMO_ROWS = ["안녕하세요", "오늘 방송은", "그래서 말이야", "ㅋㅋㅋㅋ"]
-_OFF_BG, _OFF_FG, _OFF_LINE = "#24242C", "#55555F", "#2E2E38"
+_OFF_BG, _OFF_FG, _OFF_LINE = "#2E2E2E", "#6A6A6A", "#3A3A3A"
 
 
 def key_of(event):
@@ -332,23 +332,23 @@ class _Keyboard:
         for i, t in enumerate(rows[:4]):
             y = 4 + i * 20
             on = i in sel
-            c.create_rectangle(0, y, 250, y + 17, fill="#4A3F70" if on else "#2E2E3A", outline="")
+            c.create_rectangle(0, y, 250, y + 17, fill="#54486E" if on else "#3A3A3A", outline="")
             x = 8
             if spk == i:
                 c.create_text(x, y + 9, text="[철수]", anchor="w", fill="#E8A86A", font=(theme.FONT_FAMILY, 9))
                 x += 42
-            c.create_text(x, y + 9, text=t, anchor="w", fill="white" if on else "#9A9AA6",
+            c.create_text(x, y + 9, text=t, anchor="w", fill="white" if on else "#A8A8A8",
                           font=(theme.FONT_FAMILY, 9))
             if cursor == i:
                 c.create_rectangle(1, y + 1, 249, y + 16, outline=ACCENT, width=2)
 
     def _timeline(self, kind, animate=True):
         c = self.demo
-        c.create_rectangle(0, 18, 250, 66, fill="#2A2A36", outline="")
+        c.create_rectangle(0, 18, 250, 66, fill="#363636", outline="")
         a, b = 50, 190
         start_to = {"nudge_l": 40, "nudge_r": 60}.get(kind, a)
         end_to = {"end_l": 180, "end_r": 200}.get(kind, b)
-        block = c.create_rectangle(a, 32, b, 52, fill="#4A3F70", outline="")
+        block = c.create_rectangle(a, 32, b, 52, fill="#54486E", outline="")
         ph0 = 120
         ph_to = {"q": a, "w": b, "left": 104, "right": 136, "small_l": 114, "small_r": 126,
                  "big_l": 20, "big_r": 230, "play": 230}.get(kind, ph0)

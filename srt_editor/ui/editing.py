@@ -299,9 +299,9 @@ class EditingMixin:
         sub.pop("_gaps", None)
         if g_front is not None:
             sub["_gaps"], new_sub["_gaps"] = g_front, g_back
-        # 뒷부분도 원본과 같은 레이어를 유지하도록 _lane을 그대로 물려준다.
+        # 뒷부분도 원본과 같은 타임라인 줄을 유지하도록 _lane을 그대로 물려준다.
         # (안 그러면 새 자막은 _lane이 없어 매번 새로 자동 배치되면서
-        #  원본과 다른 레이어로 튀어버리는 버그가 있었다)
+        #  원본과 다른 줄로 튀어버리는 버그가 있었다)
         if "_lane" in sub:
             new_sub["_lane"] = sub["_lane"]
         self.subtitles.insert(idx + 1, new_sub)
@@ -358,7 +358,7 @@ class EditingMixin:
         lanes = getattr(self, "_wf_lanes", {}) or {}
         lane = lambda i: lanes.get(i, self.subtitles[i].get("_lane", 0) if i < len(self.subtitles) else 0)
         for j in sorted(range(max(0, idx - 3), min(len(cache), idx + 4)), key=lambda j: abs(j - idx)):
-            if j != idx and cache[j][k] is not None and abs(cache[j][k] - t) < 0.0015 and lane(j) == lane(idx):   # 같은 레이어만
+            if j != idx and cache[j][k] is not None and abs(cache[j][k] - t) < 0.0015 and lane(j) == lane(idx):   # 같은 타임라인 줄만
                 return j
         return None
 
@@ -390,6 +390,7 @@ class EditingMixin:
             self._edge_undo_ref = ((idx, which), self._undo_stack[-1]) if group else None
         self.subtitles[idx]["timestamp"] = f"{format_srt_time(t_s)} --> {format_srt_time(t_e)}"
         self._ts_cache[idx] = (t_s, t_e)
+        self._wf_lanes_src = None   # 겹침이 바뀌었을 수 있음
         if link is not None:
             self.subtitles[link]["timestamp"] = f"{format_srt_time(l_s)} --> {format_srt_time(l_e)}"
             self._ts_cache[link] = (l_s, l_e)

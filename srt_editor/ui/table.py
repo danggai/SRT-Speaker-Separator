@@ -7,11 +7,12 @@ from tkinter import ttk
 
 from .. import theme
 from ..srt_io import trim_text
-from ..theme import ACCENT, BG, BG2, BG3, BORDER, FG, FG_DIM, FG_FAINT, FONT_MONO, ROW_HL
-from ..widgets import DarkScrollbar, PopupMenu, Tooltip
+from ..theme import ACCENT, BG, BG2, BG3, BORDER, FG, FG_DIM, FONT_MONO, ROW_HL
+from ..widgets import DarkScrollbar, PopupMenu, SpeakerPicker, Tooltip, rounded_rect_image
 
 _BR = " ↵ "   # 입력칸·목록에서 줄바꿈 표시
 _CHECK_FG = "#E8C547"   # 확인 필요 줄 번호 색
+_MORE = object()        # 화자 버튼 목록 끝의 "+N"
 
 
 class SubtitleTableMixin:
@@ -37,16 +38,13 @@ class SubtitleTableMixin:
     _WF_HANDLE_W = 5   # 파형 자막 핸들 너비(px)
     _MIN_SUB_DURATION = 0.05   # 리사이즈 시 강제되는 최소 자막 길이(초)
     _COL_IDS   = ["num", "time", "speaker"]
-    _COL_DEF_W = {"num": 40, "time": 150, "speaker": 220}   # 번호 칸: 색 띠 + 4자리
-    ROW_H      = 38   # 행 높이 (카드 32 + 위아래 간격 6)
-    _CARD_X    = 8    # 카드 좌우 바깥 여백
-    _CARD_Y    = 3    # 카드 위아래 바깥 여백
-    _CARD_R    = 8    # 카드 모서리 둥글기
-    _CARD_BG       = BG2
+    _COL_DEF_W = {"num": 40, "time": 150, "speaker": 230}   # 번호 칸: 색 띠 + 4자리
+    ROW_H      = 34   # 행 높이
+    _CARD_X    = 0    # 행 좌우 여백
+    _CARD_BG       = BG
     _CARD_SEL_BG   = ROW_HL
-    _CARD_PLAY_BORDER = "#2F5A2F"
-    _CARD_CHECK_BG = "#24221B"       # 확인 필요 줄: 아주 연한 노란 배경
-    _CARD_CHECK_BORDER = "#5C5128"
+    _CARD_PLAY_BG  = "#2F2C36"       # 재생 중인 줄
+    _CARD_CHECK_BG = "#2B2920"       # 확인 필요 줄
     _CHECK_NUM_EXTRA = 12            # ? 줄이 있으면 번호 칸을 이만큼 넓힘
     _TS_EDIT_W = 118  # 시간 편집 입력칸 하나의 너비
     _VSCROLL_BUF = 3  # 뷰포트 위아래로 미리 만들어둘 여분 행 수
@@ -138,7 +136,7 @@ class SubtitleTableMixin:
             if n == 0:
                 return
             new_first = int(frac * n * self.ROW_H // self.ROW_H)
-            self._vscroll_to(new_first)
+            self._vscroll_later(new_first)
         elif action == "scroll":
             amount = int(args[1])
             unit   = args[2]
@@ -166,10 +164,25 @@ class SubtitleTableMixin:
             pass
         delta = -1 if event.delta > 0 else 1
         self._user_scrolled_at = time.time()   # 직접 움직였으면 재생 따라가기를 잠시 멈춤
-        self._vscroll_to(self._vscroll_top + delta)
+        self._vscroll_later((self._vscroll_top if self._vscroll_want is None else self._vscroll_want) + delta)
+
+    _vscroll_want = None   # 다음에 그릴 첫 줄 (예약된 스크롤이 없으면 None)
+
+    def _vscroll_later(self, first_idx):
+        """몰려 들어온 스크롤은 마지막 위치만 한 번 그린다."""
+        first = self._vscroll_want is None
+        self._vscroll_want = max(0, min(first_idx, len(self.subtitles) - 1))
+        if first:
+            self.after_idle(self._vscroll_flush)
+
+    def _vscroll_flush(self):
+        want, self._vscroll_want = self._vscroll_want, None
+        if want is not None:
+            self._vscroll_to(want)
 
     def _vscroll_to(self, first_idx, offset_y=None):
         """first_idx 행을 맨 위에 표시하도록 스크롤."""
+        self._vscroll_want = None
         n = len(self.subtitles)
         if n == 0:
             return
@@ -205,27 +218,26 @@ class SubtitleTableMixin:
         c = self.canvas
         t = f"s{slot_idx}"
         card_bg = self._CARD_BG
-        c.create_polygon(0, 0, 0, 0, smooth=True, fill=card_bg, outline=BORDER,
-                         tags=(t, t + "card"), state="hidden")
-        for k in range(3):   # 번호|시간|자막|화자 칸 구분선
-            c.create_line(0, 0, 0, 0, fill=BORDER, tags=(t, f"{t}div{k}"), state="hidden")
-        c.create_text(0, 0, text="", anchor="e", fill="#6A6A76", font=(theme.FONT_FAMILY, 8),
+        c.create_rectangle(0, 0, 0, 0, fill=card_bg, outline="", tags=(t, t + "card"), state="hidden")
+        c.create_line(0, 0, 0, 0, fill="#2E2E2E", tags=(t, t + "div"), state="hidden")   # 줄 아래 구분선
+        c.create_rectangle(0, 0, 0, 0, fill="#1A1A1A", outline=ACCENT, width=2,
+                           tags=(t, t + "box"), state="hidden")   # 선택한 줄의 자막 칸
+        c.create_text(0, 0, text="", anchor="e", fill=FG_DIM, font=(theme.FONT_FAMILY, 8),
                       tags=(t, t + "num"), state="hidden")   # 줄 번호 (번호 칸 오른쪽 정렬)
         c.create_text(0, 0, text="", anchor="w", fill=_CHECK_FG, font=(theme.FONT_FAMILY, 9, "bold"),
                       tags=(t, t + "chk"), state="hidden")   # 확인 필요 표시 (번호 칸 왼쪽)
-        c.create_line(0, 0, 0, 0, width=3, capstyle="round", fill="",
-                      tags=(t, t + "bar"), state="hidden")   # 화자 색 띠
-        c.create_text(0, 0, text="", anchor="w", fill="#B9A6EC",
-                      font=(FONT_MONO, 10, "bold"), tags=(t, t + "tlbl"), state="hidden")
+        c.create_rectangle(0, 0, 0, 0, fill="", outline="",
+                           tags=(t, t + "bar"), state="hidden")   # 화자 색 띠
+        c.create_text(0, 0, text="", anchor="w", fill="#ECECEC",
+                      font=(theme.FONT_FAMILY, 9, "bold"), tags=(t, t + "tlbl"), state="hidden")
         c.create_text(0, 0, text="", anchor="w", fill=FG_DIM,
                       font=(theme.FONT_FAMILY, 8), tags=(t, t + "dur"), state="hidden")
         c.create_text(0, 0, text="", anchor="w", fill=FG,
                       font=(theme.FONT_FAMILY, 10), tags=(t, t + "txt"), state="hidden")
-        # 화자 버튼: 선택 안 된 버튼 테두리 이미지 1장 + 선택된 버튼 + 이름 글자 (버튼마다 항목을 두면 넘기기가 느림)
-        c.create_image(0, 0, anchor="nw", tags=(t, "pill", t + "pstrip"), state="hidden")
-        c.create_polygon(0, 0, 0, 0, smooth=True, tags=(t, "pill", t + "psel"), state="hidden")
+        # 화자 버튼: 선택된 버튼 + 이름 글자 (버튼마다 항목을 두면 넘기기가 느림)
+        c.create_image(0, 0, anchor="nw", tags=(t, "pill", t + "psel"), state="hidden")
         for key in ("ptA", "ptB"):
-            c.create_text(0, 0, text="", anchor="w", fill=FG_FAINT, tags=(t, "pill", t + key), state="hidden")
+            c.create_text(0, 0, text="", anchor="w", fill=FG_DIM, tags=(t, "pill", t + key), state="hidden")
         c.create_text(0, 0, text="", tags=(t, "pill", t + "pselt"), state="hidden")
 
         wi = {"_ts_editing": False, "_txt_editing": False, "pill_values": [], "pill_w": [],
@@ -236,13 +248,13 @@ class SubtitleTableMixin:
 
         # 입력칸은 편집할 때만 나타난다 (평소엔 창이 없음)
         ts_s_var, ts_e_var, txt_var = tk.StringVar(), tk.StringVar(), tk.StringVar()
-        ts_kw = dict(bg=BG3, fg=ACCENT, insertbackground=FG, font=(FONT_MONO, 9),
+        ts_kw = dict(bg="#1A1A1A", fg=FG, insertbackground=FG, font=(FONT_MONO, 9),
                      highlightbackground=BORDER, highlightcolor=ACCENT)
         ts_s = _entry(textvariable=ts_s_var, **ts_kw)
         ts_e = _entry(textvariable=ts_e_var, **ts_kw)
-        txt_e = _entry(textvariable=txt_var, bg=card_bg, fg=FG, insertbackground=FG,
-                       font=(theme.FONT_FAMILY, 10), highlightbackground=card_bg,
-                       highlightcolor=ACCENT)
+        txt_e = _entry(textvariable=txt_var, bg="#1A1A1A", fg="#FFFFFF", insertbackground=FG,
+                       font=(theme.FONT_FAMILY, 10), highlightbackground="#1A1A1A",
+                       highlightcolor="#1A1A1A")
         wi.update(ts_s=ts_s, ts_s_var=ts_s_var, ts_e=ts_e, ts_e_var=ts_e_var,
                   content=txt_e, txt_var=txt_var)
         for key in ("ts_s", "ts_e", "content"):
@@ -268,6 +280,7 @@ class SubtitleTableMixin:
                     self._unsaved = True
                     if hasattr(self, "_ts_cache") and di < len(self._ts_cache):
                         self._ts_cache[di] = (self._ts_to_sec(sv), self._ts_to_sec(ev))
+                        self._wf_lanes_src = None   # 겹침이 바뀌었을 수 있음
             wi2["_edit_di"] = None
 
         def _ts_key(e, s=slot_idx):
@@ -827,10 +840,29 @@ class SubtitleTableMixin:
         di = self._slot_data_idx(slot_idx)
         if di < 0 or di >= len(self.subtitles):
             return
-        val = self._slot_widgets[slot_idx]["pill_values"][pill_idx]
+        wi = self._slot_widgets[slot_idx]
+        val = wi["pill_values"][pill_idx]
+        if val is _MORE or (wi["pill_compact"] and pill_idx == 0):   # +N, 지정된 화자 → 전체 화자 목록
+            self._open_speaker_picker(slot_idx, di)
+            return
         if self.subtitles[di].get("speaker", "") == val:
             val = ""   # 선택된 화자를 다시 누르면 해제
         self._pill_select(di, val)
+
+    def _open_speaker_picker(self, slot_idx, di):
+        """화자 칸 아래에 전체 화자 목록을 펼친다."""
+        from .speakers import speaker_key_label
+        cur = self.subtitles[di].get("speaker", "")
+        items = [(n, self._speaker_color(n), speaker_key_label(i)) for i, n in enumerate(self.speakers)]
+        x, w = self._get_col_positions()["speaker"]
+        y = slot_idx * self.ROW_H
+        c = self.canvas
+
+        def pick(val):
+            if di < len(self.subtitles) and self.subtitles[di].get("speaker", "") != val:
+                self._pill_select(di, val)
+        SpeakerPicker(self, items, cur, pick).show(c.winfo_rootx() + x + w - 8, c.winfo_rooty() + y,
+                                                   c.winfo_rooty() + y + self.ROW_H)
 
     # ── 슬롯 데이터 채우기 ───────────────────
 
@@ -841,8 +873,9 @@ class SubtitleTableMixin:
         n   = len(self.subtitles)
         cw  = max(self.canvas.winfo_width(), 100)
         pos = self._get_col_positions()
+        limit = self._filled_slots = self._needed_slots()   # 창이 줄어 안 보이는 칸은 비워 둠
         for slot_idx, wi in enumerate(self._slot_widgets):
-            di = first_idx + slot_idx
+            di = first_idx + slot_idx if slot_idx < limit else n
             self._slot_data[slot_idx] = di if di < n else -1
             if di >= n:
                 self._hide_slot(slot_idx)
@@ -865,15 +898,15 @@ class SubtitleTableMixin:
         wi["_paint"]["hidden"] = True
         wi["_paint"]["edit"] = ("hidden", "hidden")
 
-    def _slot_colors(self, di):
-        """자막 상태별 카드 색: (카드 배경, 테두리 색, 테두리 두께)."""
+    def _slot_bg(self, di):
+        """자막 상태별 줄 배경색."""
         if di == getattr(self, "_selected_row_idx", None) or di in getattr(self, "_selected_rows", set()):
-            return self._CARD_SEL_BG, ACCENT, 2
+            return self._CARD_SEL_BG
         if di in getattr(self, "_playing_rows", set()):
-            return self.ROW_PLAYING, self._CARD_PLAY_BORDER, 1
+            return self._CARD_PLAY_BG
         if 0 <= di < len(self.subtitles) and self.subtitles[di].get("_check"):
-            return self._CARD_CHECK_BG, self._CARD_CHECK_BORDER, 1
-        return self._CARD_BG, BORDER, 1
+            return self._CARD_CHECK_BG
+        return self._CARD_BG
 
     @staticmethod
     def _fmt_card_time(sec):
@@ -895,8 +928,15 @@ class SubtitleTableMixin:
         cache = self._fit_cache
         if key in cache:
             return cache[key]
-        if font.measure(text) <= width:
-            out = text
+        full = cache.get(text)
+        if full is None:
+            full = cache[text] = font.measure(text)
+        if full <= width:
+            return text
+        width -= width % 12   # 창 크기를 끄는 동안 매번 다시 재지 않게
+        key = (text, width)
+        if key in cache:
+            return cache[key]
         else:
             lo, hi = 0, len(text)
             while lo < hi:   # 들어가는 가장 긴 앞부분을 이분 탐색
@@ -916,14 +956,16 @@ class SubtitleTableMixin:
         wi  = self._slot_widgets[slot_idx]
         sub = self.subtitles[di]
         t   = wi["tag"]
-        bg, outline, width = self._slot_colors(di)
+        bg  = self._slot_bg(di)
+        dim = "#CFCFCF" if bg == self._CARD_SEL_BG else FG_DIM
         ic  = self._slot_ic
-        ic(wi, t + "card", fill=bg, outline=outline, width=width)
+        ic(wi, t + "card", fill=bg)
+        ic(wi, t + "box", state="normal" if di == getattr(self, "_selected_row_idx", None) else "hidden")
         if sub.get("_check"):   # 화자 분석이 확신하지 못한 줄
             ic(wi, t + "num", text=str(di + 1), fill=_CHECK_FG, font=(theme.FONT_FAMILY, 8, "bold"))
             ic(wi, t + "chk", text="?")
         else:
-            ic(wi, t + "num", text=str(di + 1), fill="#6A6A76", font=(theme.FONT_FAMILY, 8))
+            ic(wi, t + "num", text=str(di + 1), fill=dim, font=(theme.FONT_FAMILY, 8))
             ic(wi, t + "chk", text="")
         spk = sub.get("speaker", "")
         ic(wi, t + "bar", fill=self._speaker_color(spk) if spk else "")
@@ -943,21 +985,18 @@ class SubtitleTableMixin:
             self._ts_style(wi["ts_e"], ts_end)
         if self._ts_valid(ts_start) and self._ts_valid(ts_end):
             t_s, t_e = self._ts_to_sec(ts_start), self._ts_to_sec(ts_end)
-            ic(wi, t + "tlbl", text=self._fmt_card_time(t_s), fill="#B9A6EC")
-            ic(wi, t + "dur", text=f"+{max(0.0, t_e - t_s):.2f}초")
+            ic(wi, t + "tlbl", text=self._fmt_card_time(t_s), fill="#ECECEC")
+            ic(wi, t + "dur", text=f"+{max(0.0, t_e - t_s):.2f}초", fill=dim)
         else:
             ic(wi, t + "tlbl", text="시간 오류", fill="#FF6B8A")
-            ic(wi, t + "dur", text="")
+            ic(wi, t + "dur", text="", fill=dim)
 
         if focus is not wi["content"] and not wi.get("_txt_editing"):   # 편집 중인 칸은 덮어쓰지 않음
             txt = sub.get("text", "").replace("\n", _BR)
             if wi.get("_txt_shown") != txt:
                 wi["txt_var"].set(txt)
                 wi["_txt_shown"] = txt
-        if wi["_paint"].get("bg") != bg:   # 바뀔 때만 위젯 설정
-            wi["content"].configure(bg=bg, highlightbackground=bg)
-            wi["_paint"]["bg"] = bg
-        self._update_slot_pills(slot_idx, sub, bg)
+        self._update_slot_pills(slot_idx, di, pos, dim)
         self._apply_col_to_slot(slot_idx, pos, cw)
 
     # ── 시간 편집 (더블클릭) ─────────────────
@@ -1005,6 +1044,7 @@ class SubtitleTableMixin:
     _PILL_PADX = 7    # 화자 버튼 글자 좌우 여백
     _PILL_GAP  = 4    # 화자 버튼 사이 간격
     _PILL_H    = 22   # 화자 버튼 높이
+    _PILL_R    = 4    # 화자 버튼 모서리 둥글기
 
     def _pill_font(self, bold):
         """화자 버튼 글꼴 (글자 폭 계산용으로 캐시)."""
@@ -1029,14 +1069,55 @@ class SubtitleTableMixin:
             self.canvas.itemconfigure(item, **kw)
             last[item] = kw
 
-    def _update_slot_pills(self, slot_idx, sub, bg):
-        """화자 버튼 상태(값·선택·폭·색)만 기록. 그리기는 _layout_pills가 바뀐 경우에만."""
+    _NEAR_ROWS = 30   # 가까이서 말한 화자를 찾는 범위 (앞뒤 줄 수)
+
+    def _pill_width(self, label, bold=False):
+        return self._pill_text_w(label, bold) + 2 * self._PILL_PADX
+
+    def _near_speakers(self, di, count):
+        """di 가까운 줄에서 말한 다른 화자 count명 (모자라면 목록 순서로 채움, 결과는 목록 순)."""
+        cur, out = self.subtitles[di].get("speaker", ""), []
+        n = len(self.subtitles)
+        for d in range(1, self._NEAR_ROWS + 1):
+            for k in (di - d, di + d):
+                spk = self.subtitles[k].get("speaker", "") if 0 <= k < n else ""
+                if spk and spk != cur and spk not in out and len(out) < count:
+                    out.append(spk)
+            if len(out) >= count:
+                break
+        for spk in self.speakers:
+            if len(out) >= count:
+                break
+            if spk != cur and spk not in out:
+                out.append(spk)
+        return sorted(out, key=self.speakers.index) if set(out) <= set(self.speakers) else out
+
+    def _update_slot_pills(self, slot_idx, di, pos, dim):
+        """화자 버튼 상태(값·이름·폭·색)만 기록. 그리기는 _layout_pills가 바뀐 경우에만.
+        모두 들어가면 화자 목록 순서대로, 넘치면 [지정된 화자] [가까운 화자들] [+N]."""
         wi = self._slot_widgets[slot_idx]
-        cur = sub.get("speaker", "")
-        wi["pill_values"] = list(self.speakers)
-        wi["pill_w"] = [self._pill_text_w(v, v == cur) + 2 * self._PILL_PADX for v in self.speakers]
-        wi["_pill_n"] = len(self.speakers)
-        wi["_pill_look"] = (cur, bg, self._speaker_color(cur) if cur else "")
+        cur = self.subtitles[di].get("speaker", "")
+        gap = self._PILL_GAP
+        room = pos["speaker"][1] - 14
+        values = list(self.speakers)
+        labels = values
+        compact = sum(self._pill_width(v, True) + gap for v in values) - gap > room
+        if compact:
+            head = cur or "미지정"
+            left = room - self._pill_width(head, True) - gap - self._pill_width("+99")
+            near = []
+            for v in self._near_speakers(di, 8):
+                left -= self._pill_width(v) + gap
+                if left < 0:
+                    break
+                near.append(v)
+            rest = len(self.speakers) - len(near) - (1 if cur else 0)
+            values = [cur, *near, _MORE]
+            labels = [head, *near, f"+{rest}"]
+        wi["pill_values"], wi["pill_labels"], wi["pill_compact"] = values, labels, compact
+        wi["pill_w"] = [self._pill_width(lb, v == cur) for v, lb in zip(values, labels)]
+        wi["_pill_n"] = len(values)
+        wi["_pill_look"] = (cur, dim, self._speaker_color(cur) if cur else "")
 
     def _pill_gap_text(self):
         """이름 사이에 넣을 공백: 글자 폭이 '여백+간격+여백'과 같게 (이름들을 글자 하나로 그릴 때)."""
@@ -1052,24 +1133,6 @@ class SubtitleTableMixin:
                             best = s
             cache[theme.FONT_FAMILY] = (best, font.measure(best) - 2 * self._PILL_PADX)
         return cache[theme.FONT_FAMILY]
-
-    def _pill_strip(self, boxes, bg):
-        """선택 안 된 버튼 테두리들을 그린 이미지 (배치·색별로 한 번만 만듦)."""
-        cache = self.__dict__.setdefault("_pill_strip_cache", {})
-        key = (boxes, bg)
-        if key not in cache:
-            from PIL import Image, ImageDraw, ImageTk
-            if len(cache) > 400:
-                cache.clear()
-            s, h = 3, self._PILL_H + 1
-            w = boxes[-1][0] + boxes[-1][1] + 1
-            im = Image.new("RGB", (w * s, h * s), bg)
-            d = ImageDraw.Draw(im)
-            for x, bw in boxes:
-                d.rounded_rectangle([x * s, 0, (x + bw + 1) * s - 1, h * s - 1], radius=4 * s,
-                                    outline="#3A3A44", width=s)
-            cache[key] = ImageTk.PhotoImage(im.resize((w, h), Image.LANCZOS), master=self)
-        return cache[key]
 
     def _set_canvas_cursor(self, cur):
         if self.__dict__.get("_canvas_cursor") != cur:
@@ -1095,15 +1158,15 @@ class SubtitleTableMixin:
 
     def _layout_pills(self, slot_idx, pos):
         """화자 버튼을 화자 칸 안에 왼쪽부터 배치 (칸을 넘는 버튼은 안 그림).
-        선택 안 된 버튼은 테두리 이미지 1장과 앞뒤 글자 2개로 그려 항목 수를 줄인다."""
+        선택 안 된 이름은 앞뒤 글자 2개로 그려 항목 수를 줄인다."""
         wi = self._slot_widgets[slot_idx]
         c, t, ic = self.canvas, wi["tag"], self._slot_ic
         gap_s, gap = self._pill_gap_text()
         sx, sw = pos["speaker"]
         x, right = sx + 8, sx + sw - 6
         cy = slot_idx * self.ROW_H + self.ROW_H / 2
-        y0, y1 = cy - self._PILL_H / 2, cy + self._PILL_H / 2
-        cur, bg, color = wi.get("_pill_look", ("", self._CARD_BG, ""))
+        y0 = cy - self._PILL_H / 2
+        cur, dim, color = wi.get("_pill_look", ("", FG_DIM, ""))
         boxes = []
         for w in wi["pill_w"][:wi.get("_pill_n", 0)]:
             if x + w > right:
@@ -1112,33 +1175,48 @@ class SubtitleTableMixin:
             x += w + gap
         wi["pill_x"] = boxes
         vals = wi["pill_values"][:len(boxes)]
+        names_all = wi["pill_labels"][:len(boxes)]
         si = vals.index(cur) if cur in vals else None
-        unsel = [b for i, b in enumerate(boxes) if i != si]
-        if unsel:
-            x0 = unsel[0][0]
-            ic(wi, t + "pstrip", image=self._pill_strip(tuple((bx - x0, bw) for bx, bw in unsel), bg), state="normal")
-            c.coords(t + "pstrip", x0, int(y0))
-        else:
-            ic(wi, t + "pstrip", state="hidden")
         if si is not None:
             bx, bw = boxes[si]
-            x1, r = bx + bw, 5
-            c.coords(t + "psel", bx + r, y0, x1 - r, y0, x1, y0, x1, y0 + r, x1, y1 - r,
-                     x1, y1, x1 - r, y1, bx + r, y1, bx, y1, bx, y1 - r, bx, y0 + r, bx, y0)
-            ic(wi, t + "psel", fill=color, outline=color, state="normal")
+            c.coords(t + "psel", bx, y0)
+            ic(wi, t + "psel", image=rounded_rect_image(bw, self._PILL_H, self._PILL_R, color,
+                                                        None if color else "#8C8C8C"), state="normal")
             c.coords(t + "pselt", bx + bw / 2, cy)
-            ic(wi, t + "pselt", text=cur, fill=_on_color(color), font=self._pill_font(True), state="normal")
+            ic(wi, t + "pselt", text=names_all[si], fill=_on_color(color) if color else FG, font=self._pill_font(True), state="normal")
         else:
             ic(wi, t + "psel", state="hidden")
             ic(wi, t + "pselt", state="hidden")
-        before = vals if si is None else vals[:si]
-        after = [] if si is None else vals[si + 1:]
+        before = names_all if si is None else names_all[:si]
+        after = [] if si is None else names_all[si + 1:]
         for key, names, start in (("ptA", before, 0), ("ptB", after, (si or 0) + 1)):
             if names:
                 c.coords(t + key, boxes[start][0] + self._PILL_PADX, cy)
-                ic(wi, t + key, text=gap_s.join(names), font=self._pill_font(False), state="normal")
+                ic(wi, t + key, text=gap_s.join(names), fill=dim, font=self._pill_font(False), state="normal")
             else:
                 ic(wi, t + key, state="hidden")
+
+    def _fit_slot_text(self, slot_idx, pos):
+        """자막 칸 폭에 맞춰 글자 자르기, 선택 테두리·입력칸 폭 (바뀐 것만)."""
+        wi, c = self._slot_widgets[slot_idx], self.canvas
+        t, paint = wi["tag"], wi["_paint"]
+        cx, cw_ = pos["content"]
+        ew_txt = max(20, cw_ - 12)
+        shown = wi.get("_txt_shown")
+        fit = (shown if shown is not None else wi["txt_var"].get(), ew_txt - 6)
+        if paint.get("text") != fit:
+            text = self._fit_text(*fit)
+            if paint.get("text_fit") != text:
+                c.itemconfigure(t + "txt", text=text)
+                paint["text_fit"] = text
+            paint["text"] = fit
+        if self._slot_data_idx(slot_idx) == getattr(self, "_selected_row_idx", None) or wi.get("_txt_editing"):
+            box = (cx, ew_txt)
+            if paint.get("box") != box:
+                y0, y1 = slot_idx * self.ROW_H, (slot_idx + 1) * self.ROW_H - 1
+                c.coords(t + "box", cx + 2, y0 + 4, cx + 6 + ew_txt, y1 - 3)
+                c.itemconfigure(wi["content_win"], width=ew_txt, height=y1 - y0 - 10)
+                paint["box"] = box
 
     def _apply_col_to_slot(self, slot_idx, pos, cw):
         """단일 슬롯의 카드 테두리·구분선·글자·입력칸 위치를 pos에 맞게 재배치."""
@@ -1147,7 +1225,7 @@ class SubtitleTableMixin:
         t   = wi["tag"]
         paint = wi["_paint"]
         top = slot_idx * self.ROW_H
-        y0, y1 = top + self._CARD_Y, top + self.ROW_H - self._CARD_Y
+        y0, y1 = top, top + self.ROW_H - 1
         ch  = y1 - y0
         cy  = top + self.ROW_H / 2
         tx, tw = pos["time"]
@@ -1157,20 +1235,15 @@ class SubtitleTableMixin:
         geom = tuple(pos.values())
         if paint.get("geom") != geom:   # 칸 위치가 바뀔 때만 카드·구분선·입력칸을 옮긴다
             x0 = pos["num"][0]
-            x1 = pos["speaker"][0] + pos["speaker"][1]
-            r  = self._CARD_R
-            c.coords(t + "card", x0 + r, y0, x1 - r, y0, x1, y0, x1, y0 + r, x1, y1 - r, x1, y1,
-                     x1 - r, y1, x0 + r, y1, x0, y1, x0, y1 - r, x0, y0 + r, x0, y0)
-            c.coords(t + "bar", x0 + 5, y0 + 7, x0 + 5, y1 - 7)
-            for k, cid in enumerate(("time", "content", "speaker")):
-                x = pos[cid][0]
-                c.coords(f"{t}div{k}", x, y0 + 1, x, y1 - 1)
+            x1 = 10000   # 창 폭이 바뀌어도 다시 배치하지 않게 넉넉히
+            c.coords(t + "card", x0, y0, x1, y1)
+            c.coords(t + "bar", x0, y0, x0 + 4, y1)
+            c.coords(t + "div", x0, y1, x1, y1)
             c.coords(t + "num", tx - 5, cy + 1)
-            c.coords(t + "chk", x0 + 11, cy)
+            c.coords(t + "chk", x0 + 9, cy)
             c.coords(t + "tlbl", tx + 11, cy)
             c.coords(t + "txt", cx + 8, cy)
             c.coords(wi["content_win"], cx + 6, y0 + 5)
-            c.itemconfigure(wi["content_win"], width=ew_txt, height=ch - 10)
             c.coords(wi["ts_s_win"], tx + 4, y0 + 5)
             c.coords(wi["ts_e_win"], tx + 8 + ew, y0 + 5)
             for key in ("ts_s_win", "ts_e_win"):
@@ -1182,15 +1255,11 @@ class SubtitleTableMixin:
             bb = c.bbox(t + "tlbl")
             c.coords(t + "dur", (bb[2] if bb else tx + 11) + 5, cy + 1)
             paint["tlbl_w"] = len(tlbl)
-        pills = (tuple(wi["pill_values"]), tuple(wi["pill_w"]), wi.get("_pill_look"))
+        pills = (tuple(wi["pill_labels"]), tuple(wi["pill_w"]), wi.get("_pill_look"))
         if paint.get("pills") != pills:
             self._layout_pills(slot_idx, pos)
             paint["pills"] = pills
-        shown = wi.get("_txt_shown")
-        fit = (shown if shown is not None else wi["txt_var"].get(), ew_txt - 6)
-        if paint.get("text") != fit:   # 글자나 칸 폭이 바뀔 때만 다시 자름
-            c.itemconfigure(t + "txt", text=self._fit_text(*fit))
-            paint["text"] = fit
+        self._fit_slot_text(slot_idx, pos)
         txt_st = "normal" if wi.get("_txt_editing") else "hidden"
         ts_st = "normal" if wi.get("_ts_editing") else "hidden"
         if paint.get("edit") != (txt_st, ts_st):
@@ -1213,18 +1282,36 @@ class SubtitleTableMixin:
         """크기 변경 반영: 줄 수가 늘면 다시 채우고, 너비만 바뀌면 위치만 옮긴다."""
         self._layout_debounce_job = None
         self._layout_header()
-        n_before = len(self._slot_widgets)
         self._ensure_slots()
         cw = max(self.canvas.winfo_width(), 100)
-        if len(self._slot_widgets) != n_before:
+        if self._needed_slots() != self.__dict__.get("_filled_slots"):
             self._fill_slots(self._vscroll_top)
         elif cw != getattr(self, "_laid_out_w", None):
             pos = self._get_col_positions()
-            for s, di in enumerate(self._slot_data):
-                if 0 <= di < len(self.subtitles):
-                    self._apply_col_to_slot(s, pos, cw)
+            if not self._shift_speaker_col(pos):
+                for s, di in enumerate(self._slot_data):
+                    if 0 <= di < len(self.subtitles):
+                        self._apply_col_to_slot(s, pos, cw)
         self._laid_out_w = cw
         self._update_vsb()
+
+    def _shift_speaker_col(self, pos):
+        """창 폭만 바뀌었으면 화자 버튼을 한꺼번에 옮긴다 (줄마다 다시 배치하면 느림). 못 하면 False."""
+        geom = tuple(pos.values())
+        shown = [(s, wi) for s, wi in enumerate(self._slot_widgets) if not wi["_paint"].get("hidden", True)]
+        olds = {wi["_paint"].get("geom") for _, wi in shown}
+        if len(olds) != 1 or None in olds or any(wi["_paint"].get("pills") is None for _, wi in shown):
+            return False
+        old = dict(zip(pos, olds.pop()))
+        if old["num"] != pos["num"] or old["time"] != pos["time"] or old["speaker"][1] != pos["speaker"][1]:
+            return False
+        dx = pos["speaker"][0] - old["speaker"][0]
+        self.canvas.move("pill", dx, 0)
+        for s, wi in shown:
+            wi["pill_x"] = [(x + dx, w) for x, w in wi.get("pill_x", ())]
+            wi["_paint"]["geom"] = geom
+            self._fit_slot_text(s, pos)
+        return True
 
     def _update_vsb(self):
         n = len(self.subtitles)
@@ -1268,12 +1355,12 @@ class SubtitleTableMixin:
         c.delete("div")
         for cid, (lbl, win_id) in self._hdr_wins.items():
             x, w = pos[cid]
-            c.coords(win_id, x + 4, 14)
+            c.coords(win_id, x + {"time": 10, "content": 7, "speaker": 7}.get(cid, 4), 14)
             c.itemconfigure(win_id, width=max(4, w - 8))
         for cid in ["time", "content", "speaker"]:
             x, w = pos[cid]
             dx = x + w
-            c.create_line(dx, 3, dx, 25, fill=BORDER, width=2,
+            c.create_line(dx, 3, dx, 25, fill=BORDER, width=1,
                           tags="div", activefill=ACCENT)
 
     def _hdr_divider_at(self, mx):
@@ -1474,11 +1561,13 @@ class SubtitleTableMixin:
         self._pb_redraw()
 
     # ── 화자 칸 ──────────────────────────────
+    _SPK_COL_MAX = 300   # 자막 칸이 좁아지지 않게 (약 6명까지 모두 보임)
+
     def _auto_resize_speaker_col(self):
         # 모든 버튼이 굵게 표시돼도 들어가는 폭 + 오른쪽 여유
         labels = list(self.speakers)
         pills = sum(self._pill_text_w(l, True) + 2 * self._PILL_PADX + self._PILL_GAP for l in labels)
-        needed = max(8 + pills + 6 + 30, 80)
+        needed = min(max(8 + pills + 6 + 30, 80), self._SPK_COL_MAX)   # 넘치면 가까운 화자만 보임
         if self._col_w["speaker"] != needed:
             self._col_w["speaker"] = needed
             self._layout_header()

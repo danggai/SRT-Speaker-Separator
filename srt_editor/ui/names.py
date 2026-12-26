@@ -6,7 +6,7 @@ from .. import name_review, theme
 from ..theme import ACCENT, BG, BG2, BG3, BORDER, FG, FG_DIM, FG_HINT, _apply_dark_titlebar
 from ..widgets import CheckBox, flat_button
 
-_CHIP_ON = "#3A3150"
+_CHIP_ON = "#463F55"
 
 
 class NameReviewMixin:
@@ -88,11 +88,11 @@ class NameReviewMixin:
                 lbl.pack(side="left", padx=(0, 6))
                 lbl.bind("<Button-1>", lambda e, w=w: _pick(w, g.lines[w][0]))
                 chips[w] = lbl
-            ent = tk.Entry(row, textvariable=custom, width=10, bg="#121217", fg=FG, insertbackground=FG,
+            ent = tk.Entry(row, textvariable=custom, width=10, bg="#1E1E1E", fg=FG, insertbackground=FG,
                            relief="flat", highlightthickness=1, highlightbackground=BORDER, highlightcolor=ACCENT,
                            font=(theme.FONT_FAMILY, 10))
             ent.pack(side="left", padx=(0, 6), ipady=3)
-            hint = tk.Label(ent, text="직접 입력", bg="#121217", fg=FG_HINT, font=(theme.FONT_FAMILY, 9))
+            hint = tk.Label(ent, text="직접 입력", bg="#1E1E1E", fg=FG_HINT, font=(theme.FONT_FAMILY, 9))
             hint.place(x=4, rely=0.5, anchor="w")
             hint.bind("<Button-1>", lambda e: ent.focus_set())
 
@@ -136,8 +136,8 @@ class NameReviewMixin:
                     self._add_proper_noun(right)
             messagebox.showinfo("이름 검수", f"{n}줄을 고쳤어요. (Ctrl+Z로 되돌리기)", parent=self)
 
-        flat_button(footer, "닫기", win.destroy, bg=BG3, hover="#33333C", padx=16, pady=6).pack(side="right")
-        flat_button(footer, "고른 대로 바꾸기", _apply, bg=ACCENT, fg="white", hover="#AE96E2",
+        flat_button(footer, "닫기", win.destroy, bg=BG3, hover="#404040", padx=16, pady=6).pack(side="right")
+        flat_button(footer, "고른 대로 바꾸기", _apply, bg=ACCENT, fg="white", hover="#9A80C8",
                     font=(theme.FONT_FAMILY, 9, "bold"), padx=16, pady=6).pack(side="right", padx=(0, 8))
 
         win.update_idletasks()

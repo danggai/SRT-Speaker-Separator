@@ -265,7 +265,7 @@ def check_marks_show_counter_navigate_and_clear_on_manual_assign(app):
     checks = [i for i, s in enumerate(app.subtitles) if s.get("_check")]
     eq(checks, [4, 11, 17], "확신도 낮은 줄 표시")
     expect(app.lbl_check.winfo_ismapped(), "확인 필요 숫자가 보여야 해요")
-    eq(app.lbl_check.cget("text"), "?  확인 필요 3줄")
+    eq(app.lbl_check.cget("text"), "확인 필요 3줄")
     app._select_row(0)
     app._goto_next_check()
     eq(app._selected_row_idx, 4, "다음 확인 필요 줄로 이동")
@@ -274,7 +274,7 @@ def check_marks_show_counter_navigate_and_clear_on_manual_assign(app):
     app._assign_speaker_to_selection("준호")
     s = app.subtitles[11]
     expect(not s.get("_check") and not s.get("_auto"), "직접 지정하면 표시가 사라짐")
-    eq(app.lbl_check.cget("text"), "?  확인 필요 2줄")
+    eq(app.lbl_check.cget("text"), "확인 필요 2줄")
     from harness import slot_of
     app._scroll_to_row(4)
     pump(0.1)
@@ -283,7 +283,7 @@ def check_marks_show_counter_navigate_and_clear_on_manual_assign(app):
     eq(app.canvas.itemcget(t + "card", "fill"), app._CARD_CHECK_BG, "연한 노란 배경")
     expect(app._get_col_positions()["num"][1] == app._col_w["num"] + app._CHECK_NUM_EXTRA, "번호 칸이 넓어짐")
     app._undo()
-    eq(app.lbl_check.cget("text"), "?  확인 필요 3줄", "실행 취소하면 표시도 돌아옴")
+    eq(app.lbl_check.cget("text"), "확인 필요 3줄", "실행 취소하면 표시도 돌아옴")
 
 
 def diarize_dialog_closes_when_analysis_starts(app):

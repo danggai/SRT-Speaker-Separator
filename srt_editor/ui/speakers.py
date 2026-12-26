@@ -9,11 +9,11 @@ from ..config import _load_config, _save_config
 from ..theme import ACCENT, BG2, BG3, FG, FG_DIM, FG_FAINT, FG_HINT, SPEAKER_COLORS, is_hex_color
 
 _ROW_BG    = BG2         # 화자 줄 배경
-_ROW_HOVER = "#26262E"   # 마우스를 올렸을 때
-_KEY_BG    = "#2C2C36"   # 단축키 키캡 배경
-_KEY_FG    = "#C9C9D4"   # 단축키 숫자
-from ..widgets import (DarkScrollbar, PopupMenu, Tooltip, _ColorPickerDialog, _circle_image,
-                       rounded_rect_image, show_toast)
+_ROW_HOVER = "#303030"   # 마우스를 올렸을 때
+_KEY_BG    = "#3A3A3A"   # 단축키 키캡 배경
+_KEY_FG    = "#D8D8D8"   # 단축키 숫자
+from ..widgets import (DarkScrollbar, PopupMenu, Tooltip, _ColorPickerDialog, rounded_rect_image,
+                       show_toast)
 
 # Shift+1~0 키 이름 (11~20번째 화자)
 SHIFT_DIGITS = ("exclam", "at", "numbersign", "dollar", "percent", "asciicircum", "ampersand", "asterisk", "parenleft",
@@ -28,7 +28,7 @@ def speaker_key_label(i):
 def _draw_key_badge(badge, label):
     w = 20 if len(label) <= 1 else 28
     badge.configure(width=w)
-    badge.itemconfigure("bg", image=rounded_rect_image(w, 20, 5, _KEY_BG))
+    badge.itemconfigure("bg", image=rounded_rect_image(w, 20, 3, _KEY_BG))
     badge.coords("key", w / 2, 10)
     badge.itemconfigure("key", text=label)
 
@@ -234,7 +234,7 @@ class SpeakerMixin:
         dot_c = tk.Canvas(row, width=14, height=14, bg=_ROW_BG,
                           highlightthickness=0, cursor="hand2")
         dot_c.pack(side="left", padx=(2, 6), pady=10)
-        dot_c.create_image(2, 2, anchor="nw", image=_circle_image(10, color), tags="dot")
+        dot_c.create_image(2, 2, anchor="nw", image=rounded_rect_image(10, 10, 2, color), tags="dot")
         # 줄은 이름·색이 바뀌어도 재사용되므로, 이벤트에서는 항상 row._spk_name을 읽는다
         def _dot_click(e, dc=dot_c, rf=row):
             self._pick_speaker_color(rf._spk_name, dc, rf)
@@ -418,7 +418,7 @@ class SpeakerMixin:
             row._badge.pack(side="right", padx=(6, 8), before=row._cnt_lbl)
         else:
             row._badge.pack_forget()
-        row._dot.itemconfigure("dot", image=_circle_image(10, color))
+        row._dot.itemconfigure("dot", image=rounded_rect_image(10, 10, 2, color))
         row._name_entry.configure(highlightbackground=color, highlightcolor=color)
         row._name_var.set(name)
         if renamed:

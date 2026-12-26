@@ -43,7 +43,7 @@ class UpdateMixin:
             st["cancel"] = True
             st["run"] = False
             ov.destroy()
-        flat_button(card, "취소", _cancel, bg=BG3, hover="#33333C", padx=16, pady=5).pack(pady=(10, 16))
+        flat_button(card, "취소", _cancel, bg=BG3, hover="#404040", padx=16, pady=5).pack(pady=(10, 16))
 
         def _draw():
             if not st["run"]:

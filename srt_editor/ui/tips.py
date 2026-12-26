@@ -67,7 +67,7 @@ class TipsMixin:
                     ("Ctrl+F·H", "검색·바꾸기"), ("Ctrl+Z", "실행 취소")]
         if "shift" in mods:
             if on_timeline:
-                return [("Shift+↑↓", "이전·다음 경계로"), ("Shift+클릭", "범위 고르기"), ("Shift+드래그", "레이어만 옮기기"),
+                return [("Shift+↑↓", "이전·다음 경계로"), ("Shift+클릭", "범위 고르기"), ("Shift+드래그", "줄만 옮기기"),
                         ("Shift+←→", "5초 이동")]
             return [("Shift+↑↓", "여러 줄 고르기"), ("Shift+클릭", "범위 고르기"), ("Shift+←→", "5초 이동")]
         if len(getattr(self, "_selected_rows", ())) > 1:

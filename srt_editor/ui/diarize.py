@@ -14,7 +14,7 @@ from ..widgets import (DimOverlay, NumberStepper, PopupMenu, Segmented, ToggleSw
 
 GLOW_MIN_CHECK = 10   # 확인 필요 줄이 이만큼 이상이고
 GLOW_MIN_FIXED = 3    # 그중 이만큼 고쳤으면 '다시 분석' 점등
-GLOW_DIM, GLOW_BRIGHT = ON_BG, "#4A3D78"
+GLOW_DIM, GLOW_BRIGHT = ON_BG, "#54486E"
 GLOW_FRAMES, GLOW_STEP_MS = 20, 110   # 약 2.2초 주기
 CHECK_CUT_DEFAULT = 0.3   # 확신도를 모를 때(다시 연 파일) ? 유지 기준
 
@@ -34,7 +34,7 @@ class DiarizeMixin:
             hidden = entry.cget("show") == "*"
             entry.configure(show="" if hidden else "*")
             eye.configure(text="숨김" if hidden else "표시")
-        eye = flat_button(row, "표시", _toggle, bg=BG3, hover="#33333C", padx=10, pady=4)
+        eye = flat_button(row, "표시", _toggle, bg=BG3, hover="#404040", padx=10, pady=4)
         eye.pack(side="left", padx=(6, 0))
 
         recent = getattr(self, "_recent_tokens", [])
@@ -50,7 +50,7 @@ class DiarizeMixin:
                     menu.add_command(label=t[:8] + "…" + t[-4:] if len(t) > 14 else t,
                                      command=lambda t=t: _pick(t))
                 menu.tk_popup(btn.winfo_rootx(), btn.winfo_rooty() + btn.winfo_height() + 2)
-            btn = flat_button(row, "최근 사용", _show_recent, bg=BG3, hover="#33333C", padx=10, pady=4)
+            btn = flat_button(row, "최근 사용", _show_recent, bg=BG3, hover="#404040", padx=10, pady=4)
             btn.pack(side="left", padx=(6, 0))
         return row
 
@@ -139,10 +139,10 @@ class DiarizeMixin:
             self._run_diarize_whisperx()
 
         flat_button(btn_row, "화자 분석 시작", _start, bg=ACCENT, fg="white",
-                    hover="#AE96E2", font=(theme.FONT_FAMILY, 10, "bold"),
+                    hover="#9A80C8", font=(theme.FONT_FAMILY, 10, "bold"),
                     padx=22, pady=8).pack(side="right")
         if on_close:
-            flat_button(btn_row, "닫기", on_close, bg=BG3, hover="#33333C",
+            flat_button(btn_row, "닫기", on_close, bg=BG3, hover="#404040",
                         font=(theme.FONT_FAMILY, 10), padx=18, pady=8).pack(side="right", padx=(0, 8))
 
     def _has_auto_lines(self):
@@ -173,10 +173,10 @@ class DiarizeMixin:
         if again != getattr(self, "_diarize_btn_again", False):
             self._diarize_btn_again = again
             if again:
-                btn.set_label("?", "? 줄만 분석", "확인 필요(?) 줄만 다시 분석\n나머지 줄은 그대로 · 우클릭: 분석 설정",
+                btn.set_label("speakers_again", "? 줄만 분석", "확인 필요(?) 줄만 다시 분석\n나머지 줄은 그대로 · 우클릭: 분석 설정",
                               icon_fg="#E8C547")
             else:
-                btn.set_label("🎙", "화자 분석", "화자 자동 분석")
+                btn.set_label("speakers", "화자 분석", "화자 자동 분석")
         # 확인 필요 줄이 많고 그중 몇 줄을 고쳤으면 다시 분석하라고 은은하게 점등
         was = [s for s in self.subtitles if s.get("_was_check")]
         fixed = sum(1 for s in was if not s.get("_auto"))   # 직접 고친 ? 줄
@@ -363,7 +363,7 @@ class DiarizeMixin:
         _elapsed_lbl = tk.Label(time_row, text="경과  0:00", bg=BG2, fg=FG_DIM,
                                 font=(theme.FONT_FAMILY, 8), anchor="w")
         _elapsed_lbl.pack(side="left")
-        _eta_lbl = tk.Label(time_row, text="", bg=BG2, fg=ACCENT,
+        _eta_lbl = tk.Label(time_row, text="", bg=BG2, fg=theme.ACCENT_TEXT,
                             font=(theme.FONT_FAMILY, 10, "bold"), anchor="e")
         _eta_lbl.pack(side="right")
 

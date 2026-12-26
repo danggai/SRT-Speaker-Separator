@@ -367,8 +367,6 @@ class PlaybackMixin:
                 result.add(i)
         return result
 
-    ROW_PLAYING = "#1A2A1A"   # 재생 중 하이라이트 색상 (어두운 초록)
-
     def _update_playback_highlight(self, pos_sec):
         """재생 위치 하이라이트만 갱신 — 선택(_selected_rows)은 건드리지 않음."""
         new_rows = self._get_rows_at(pos_sec)

@@ -51,7 +51,7 @@ _EXAMPLE_SRT = """1
 _DIM_COLOR   = "#000000"
 _DIM_ALPHA   = 0.6
 _RING_W      = 3
-_RING_COLORS = (ACCENT, "#C9B6F2")   # 깜빡임 두 색
+_RING_COLORS = (ACCENT, "#C9BAE0")   # 깜빡임 두 색
 _OK_COLOR    = "#6FCF97"
 _PAD         = 4                     # 강조 영역 여백
 
@@ -232,7 +232,7 @@ class TutorialMixin:
         bub = _overlay(BG3)
         bub.configure(highlightthickness=1, highlightbackground=ACCENT)
         tut["bubble"] = bub
-        tut["b_step"] = tk.Label(bub, bg=BG3, fg=ACCENT, font=(theme.FONT_FAMILY, 9, "bold"))
+        tut["b_step"] = tk.Label(bub, bg=BG3, fg=theme.ACCENT_TEXT, font=(theme.FONT_FAMILY, 9, "bold"))
         tut["b_step"].pack(anchor="w", padx=16, pady=(12, 4))
         tut["b_text"] = tk.Label(bub, bg=BG3, fg=FG, justify="left",
                                  font=(theme.FONT_FAMILY, 11))
@@ -429,7 +429,7 @@ def _union(a, b):
 
 def _button(parent, text, cmd, primary=True, small=False):
     """앱 톤에 맞춘 평평한 버튼."""
-    bg, hover = (ACCENT, "#AE96E2") if primary else (BG2, "#2E2E36")
+    bg, hover = (ACCENT, "#9A80C8") if primary else (BG2, "#3A3A3A")
     lbl = tk.Label(parent, text=text, bg=bg, fg="white" if primary else FG,
                    cursor="hand2", padx=12 if small else 18, pady=4 if small else 8,
                    font=(theme.FONT_FAMILY, 9 if small else 10, "bold" if primary else "normal"),
